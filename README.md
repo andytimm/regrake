@@ -8,6 +8,10 @@ formulation of the weighting problem, following [Barratt et al. (2021)](https://
 ## Installation
 
 ```r
+# From r-universe (recommended — includes pre-built binaries)
+install.packages("regrake", repos = "https://andytimm.r-universe.dev")
+
+# Or from GitHub
 remotes::install_github("andytimm/regrake")
 ```
 
@@ -92,7 +96,7 @@ A fitted object contains:
 
 ## Status
 
-1.0.0 released; should get this bad boy on CRAN soon.
+1.0.0 released. Available on [r-universe](https://andytimm.r-universe.dev/regrake).
 
 ## License
 
