@@ -12,7 +12,8 @@ admm(
   control = list(),
   verbose = FALSE,
   bounds = NULL,
-  bounds_method = "soft"
+  bounds_method = "soft",
+  case_groups = NULL
 )
 }
 \arguments{
@@ -37,6 +38,9 @@ bounds as ratios to uniform weight. Only used when bounds_method = "hard".}
 
 \item{bounds_method}{Method for enforcing bounds: "soft" (via regularizer limit,
 default) or "hard" (via bounded simplex projection).}
+
+\item{case_groups}{Optional internal mapping from cases to representatives.
+The caller must provide the representative regularizer prox.}
 }
 \value{
 List containing f (final f vector), w (final weights), w_bar

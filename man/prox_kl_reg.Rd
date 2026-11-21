@@ -4,7 +4,7 @@
 \alias{prox_kl_reg}
 \title{Proximal operator for KL regularizer}
 \usage{
-prox_kl_reg(w, lam, prior = NULL, limit = NULL)
+prox_kl_reg(w, lam, prior = NULL, limit = NULL, n_cases = NULL)
 }
 \arguments{
 \item{w}{Input vector}
@@ -14,6 +14,8 @@ prox_kl_reg(w, lam, prior = NULL, limit = NULL)
 \item{prior}{Prior weights (default uniform)}
 
 \item{limit}{Optional upper bound on weight magnitudes}
+
+\item{n_cases}{Original sample size, when evaluating representative cases}
 }
 \value{
 Updated vector minimizing KL divergence plus proximal term

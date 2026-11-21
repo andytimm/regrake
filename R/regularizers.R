@@ -77,14 +77,16 @@ prox_entropy <- function(x, tau, log_prior = 0) {
 #' @param lam Regularization parameter
 #' @param prior Prior weights (default uniform)
 #' @param limit Optional upper bound on weight magnitudes
+#' @param n_cases Original sample size, when evaluating representative cases
 #' @return Updated vector minimizing KL divergence plus proximal term
-prox_kl_reg <- function(w, lam, prior = NULL, limit = NULL) {
+prox_kl_reg <- function(w, lam, prior = NULL, limit = NULL, n_cases = NULL) {
+  if (is.null(n_cases)) n_cases <- length(w)
   if (is.null(prior)) {
-    prior <- rep(1 / length(w), length(w))
+    prior <- rep(1 / n_cases, length(w))
   }
   what <- prox_entropy(w, lam, log(prior))
   if (!is.null(limit)) {
-    what <- pmin(pmax(what, 1 / (limit * length(w))), limit / length(w))
+    what <- pmin(pmax(what, 1 / (limit * n_cases)), limit / n_cases)
   }
   what
 }

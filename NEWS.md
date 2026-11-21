@@ -4,6 +4,8 @@
   early.
 * Fixed ranges around negative means and stabilized entropy/KL updates at small
   `lambda`.
+* Speed up large fits with repeated calibration profiles by solving for
+  identical cases together and returning weights in the original row order.
 
 # regrake 1.0.0
 

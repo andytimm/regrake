@@ -230,15 +230,28 @@ regrake <- function(
     start_time <- proc.time()
   }
 
+  case_groups <- NULL
+  # Boolean selection need not assign equal weights to identical cases.
+  # Leave infinite hard caps to the ungrouped path.
+  if (nrow(data) >= 256L && regularizer != "boolean" &&
+      (bounds_method != "hard" || all(is.finite(bounds)))) {
+    case_groups <- find_case_groups(admm_inputs$design_matrix, prior)
+  }
+  solver_prior <- if (is.null(case_groups)) prior else prior[case_groups$representatives]
+
   solution <- admm(
     F = admm_inputs$design_matrix,
     losses = admm_inputs$losses,
-    reg = create_regularizer(regularizer, prior = prior, k = k, limit = limit),
+    reg = create_regularizer(
+      regularizer, prior = solver_prior, k = k, limit = limit,
+      n_cases = if (is.null(case_groups)) NULL else nrow(data)
+    ),
     lam = lambda,
     control = ctrl,
     verbose = verbose,
     bounds = if (bounds_method == "hard") bounds else NULL,
-    bounds_method = bounds_method
+    bounds_method = bounds_method,
+    case_groups = case_groups
   )
 
   if (verbose) {
@@ -377,7 +390,8 @@ create_regularizer <- function(
   regularizer,
   prior = NULL,
   limit = NULL,
-  k = NULL
+  k = NULL,
+  n_cases = NULL
 ) {
   # Validate regularizer type
   regularizer <- match.arg(
@@ -394,7 +408,7 @@ create_regularizer <- function(
     ),
     "entropy" = list(
       prox = function(w, lambda) {
-        prox_kl_reg(w, lambda, prior = NULL, limit = limit)
+        prox_kl_reg(w, lambda, limit = limit, n_cases = n_cases)
       }
     ),
     "kl" = {
@@ -403,7 +417,7 @@ create_regularizer <- function(
       }
       list(
         prox = function(w, lambda) {
-          prox_kl_reg(w, lambda, prior = prior, limit = limit)
+          prox_kl_reg(w, lambda, prior = prior, limit = limit, n_cases = n_cases)
         }
       )
     },

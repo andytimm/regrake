@@ -151,11 +151,11 @@ factor_weight_system <- function(F, q = 1) {
 # updated second. The two weight blocks are scaled by sqrt(q).
 compute_norms_and_epsilons <- function(
   f, w, w_old, w_tilde, w_bar, y, z, u, F, rho, eps_abs, eps_rel,
-  Fw = as.numeric(F %*% w), Fw_old = as.numeric(F %*% w_old), q = 1
+  Fw = as.numeric(F %*% w), Fw_old = as.numeric(F %*% w_old), q = 1, n_cases = length(w)
 ) {
   r_norm <- sqrt(sum((f - Fw)^2) + q * (sum((w_tilde - w)^2) + sum((w_bar - w)^2)))
   s_norm <- rho * sqrt(sum((Fw - Fw_old)^2) + 2 * q * sum((w - w_old)^2))
-  p <- length(f) + 2 * length(w)
+  p <- length(f) + 2 * n_cases
   consensus_norm <- sqrt(sum(Fw^2) + 2 * q * sum(w^2))
   prox_norm <- sqrt(sum(f^2) + q * (sum(w_tilde^2) + sum(w_bar^2)))
   dual_norm <- rho * sqrt(sum(y^2) + q * (sum(z^2) + sum(u^2)))
@@ -191,6 +191,8 @@ compute_norms_and_epsilons <- function(
 #'   bounds as ratios to uniform weight. Only used when bounds_method = "hard".
 #' @param bounds_method Method for enforcing bounds: "soft" (via regularizer limit,
 #'   default) or "hard" (via bounded simplex projection).
+#' @param case_groups Optional internal mapping from cases to representatives.
+#'   The caller must provide the representative regularizer prox.
 #' @return List containing f (final f vector), w (final weights), w_bar
 #'   (projected weights), w_tilde (regularized weights), y/z/u (dual variables),
 #'   and w_best (best solution found)
@@ -203,7 +205,8 @@ admm <- function(
   control = list(),
   verbose = FALSE,
   bounds = NULL,
-  bounds_method = "soft"
+  bounds_method = "soft",
+  case_groups = NULL
 ) {
   # Set defaults for control parameters
   ctrl <- list(
@@ -222,16 +225,26 @@ admm <- function(
   m <- nrow(F)
   n <- ncol(F)
 
-  # Initialize warm start values
-  f <- Matrix::rowMeans(F)
-  w <- rep(1 / n, n)
-  w_bar <- rep(1 / n, n)
-  w_tilde <- rep(1 / n, n)
+  # Scale representative columns by sqrt(count). Expanding x / sqrt(count)
+  # to cases is an isometry, so the weight solve and residual norms still apply.
+  if (is.null(case_groups)) {
+    f <- Matrix::rowMeans(F)
+    w <- rep(1 / n, n)
+  } else {
+    group_scale <- sqrt(case_groups$count)
+    F <- F[, case_groups$representatives, drop = FALSE] %*%
+      Matrix::Diagonal(x = group_scale)
+    w <- group_scale / n
+    f <- as.numeric(F %*% w)
+  }
+  w_bar <- w_tilde <- w
   y <- rep(0, m)
-  z <- rep(0, n)
-  u <- rep(0, n)
+  z <- u <- numeric(length(w))
 
   boolean <- inherits(reg, "BooleanRegularizer")
+  hard_bounds <- !is.null(bounds) && bounds_method == "hard"
+  lower <- if (hard_bounds) bounds[1] / n else 0
+  upper <- if (hard_bounds) bounds[2] / n else Inf
   q <- 1
   solve_weights <- factor_weight_system(F, q)
 
@@ -267,14 +280,19 @@ admm <- function(
       }
     }
 
-    # Update w_tilde and w_bar
-    w_tilde <- reg$prox(w - z, lam / (q * ctrl$rho))
-
-    # Use bounded simplex projection if hard bounds requested
-    if (!is.null(bounds) && bounds_method == "hard") {
-      w_bar <- projection_bounded_simplex(w - u, bounds[1] / n, bounds[2] / n)
+    # Evaluate weight updates in per-case units, including the hard caps.
+    if (is.null(case_groups)) {
+      w_tilde <- reg$prox(w - z, lam / (q * ctrl$rho))
+      if (hard_bounds) {
+        w_bar <- projection_bounded_simplex(w - u, lower, upper)
+      } else {
+        w_bar <- projection_simplex(w - u)
+      }
     } else {
-      w_bar <- projection_simplex(w - u)
+      w_tilde <- group_scale * reg$prox((w - z) / group_scale, lam / (q * ctrl$rho))
+      w_bar <- group_scale * projection_grouped_simplex(
+        (w - u) / group_scale, case_groups$count, lower, upper
+      )
     }
 
     w_new <- solve_weights(f + y, q * (w_tilde + z + w_bar + u))
@@ -307,7 +325,8 @@ admm <- function(
       eps_rel = ctrl$eps_rel,
       Fw = Fw_all,
       Fw_old = Fw_old,
-      q = q
+      q = q,
+      n_cases = n
     )
 
     if (verbose && k %% 50 == 0) {
@@ -358,6 +377,17 @@ admm <- function(
   }
 
   if (!boolean) {
+    w_best <- w_bar
+  }
+
+  # Expand all case-level outputs to the original row order.
+  if (!is.null(case_groups)) {
+    expand <- function(x) (x / group_scale)[case_groups$group]
+    w <- expand(w)
+    w_bar <- expand(w_bar)
+    w_tilde <- expand(w_tilde)
+    z <- expand(z)
+    u <- expand(u)
     w_best <- w_bar
   }
 
