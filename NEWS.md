@@ -1,3 +1,10 @@
+# regrake (development)
+
+* Fixed ADMM updates that biased soft targets and could report convergence too
+  early.
+* Fixed ranges around negative means and stabilized entropy/KL updates at small
+  `lambda`.
+
 # regrake 1.0.0
 
 * Initial CRAN release hopefully.

@@ -50,7 +50,6 @@ functions subject to simplex constraints and regularization.
 }
 \details{
 The implementation uses sparse matrix operations and cached Cholesky factorization
-for efficiency. Numerical stability is ensured through careful matrix conditioning
-and damping.
+for efficiency.
 }
 \keyword{internal}

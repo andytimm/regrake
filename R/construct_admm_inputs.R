@@ -334,8 +334,9 @@ construct_admm_inputs <- function(
             variable = term$variables
           )
           if (term$type == "range") {
-            range_lower <- range_lower / targets
-            range_upper <- range_upper / targets
+            endpoints <- sort(c(range_lower, range_upper) / targets)
+            range_lower <- endpoints[1]
+            range_upper <- endpoints[2]
           }
           targets <- stats::setNames(1.0, target_label)
         }
@@ -518,7 +519,8 @@ construct_admm_inputs <- function(
         fn <- loss_fn
         lo <- range_lower
         hi <- range_upper
-        function(x) sum(fn(x, lo, hi))
+        tgt <- loss_target
+        function(x) sum(fn(x - tgt, lo, hi))
       })
     }
 

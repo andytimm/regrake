@@ -107,17 +107,5 @@ prox_kl <- function(x, target, rho, scale = 0.5) {
     )
   }
 
-  if (any(x <= 0, na.rm = TRUE)) {
-    rlang::abort(
-      "Input values must be positive for KL divergence",
-      class = "regrake_domain_error"
-    )
-  }
-
-  # Following Python implementation exactly:
-  # return _entropy_prox(f + lam * scale * log(fdes), lam * scale)
-  # where _entropy_prox(f, lam) = lam * real(lambertw(exp(f/lam - 1) / lam))
-  scaled_rho <- rho * scale
-  f <- x + scaled_rho * log(target)
-  scaled_rho * Re(lamW::lambertW0(exp(f / scaled_rho - 1) / scaled_rho))
+  prox_entropy(x, rho * scale, log(target))
 }

@@ -29,7 +29,7 @@ entropy_regularizer <- function(w, lambda, limit = NULL) {
     )
   }
 
-  what <- lambda * lamW::lambertW0(exp(w / lambda - 1) / lambda)
+  what <- prox_entropy(w, lambda)
   if (!is.null(limit)) {
     what <- pmin(pmax(what, 1 / (limit * length(w))), limit / length(w))
   }
@@ -54,6 +54,24 @@ sum_squares_regularizer <- function(w, lambda) {
   w / (1 + 2 * lambda)
 }
 
+# Solve u + tau * (log(u) + 1 - log_prior) = x. For large log
+# arguments, iterate on the scaled root u directly, avoiding exp overflow.
+prox_entropy <- function(x, tau, log_prior = 0) {
+  log_arg <- x / tau - 1 + log_prior - log(tau)
+  large <- !is.na(log_arg) & log_arg > 500
+  out <- x
+  out[!large] <- tau * lamW::lambertW0(exp(log_arg[!large]))
+  if (any(large)) {
+    rhs <- x[large] + tau * (rep_len(log_prior, length(x))[large] - 1)
+    u <- rhs - tau * log(tau)
+    for (i in seq_len(4L)) {
+      u <- u - ((u - rhs) + tau * log(u)) / (1 + tau / u)
+    }
+    out[large] <- u
+  }
+  out
+}
+
 #' Proximal operator for KL regularizer
 #' @param w Input vector
 #' @param lam Regularization parameter
@@ -64,8 +82,7 @@ prox_kl_reg <- function(w, lam, prior = NULL, limit = NULL) {
   if (is.null(prior)) {
     prior <- rep(1 / length(w), length(w))
   }
-  # Exactly match Python implementation
-  what <- lam * Re(lamW::lambertW0(exp((w + lam * log(prior)) / lam - 1) / lam))
+  what <- prox_entropy(w, lam, log(prior))
   if (!is.null(limit)) {
     what <- pmin(pmax(what, 1 / (limit * length(w))), limit / length(w))
   }
