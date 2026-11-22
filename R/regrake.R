@@ -131,6 +131,7 @@ regrake <- function(
   if (!is.null(exact_tol)) {
     for (i in seq_along(formula_spec$terms)) {
       if (formula_spec$terms[[i]]$type == "exact") {
+        formula_spec$terms[[i]]$relaxed_exact <- TRUE
         formula_spec$terms[[i]]$type <- "range"
         formula_spec$terms[[i]]$params <- list(mode = "margin", margin = exact_tol)
       }

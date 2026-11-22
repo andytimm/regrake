@@ -43,7 +43,8 @@ resolve_term_target_key <- function(term, term_name, target_values) {
 
 get_mean_target_for_var <- function(variable, formula_spec, target_values) {
   for (term in formula_spec$terms) {
-    if (!is.null(term$interaction) || term$type != "exact" || !identical(term$variables, variable)) {
+    is_mean <- term$type == "exact" || isTRUE(term$relaxed_exact)
+    if (!is.null(term$interaction) || !is_mean || !identical(term$variables, variable)) {
       next
     }
 
