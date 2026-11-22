@@ -378,6 +378,10 @@ admm <- function(
 
   if (!boolean) {
     w_best <- w_bar
+  } else if (converged) {
+    # Earlier selections can score better by violating a hard constraint.
+    # Only the current selection participated in the convergence check.
+    w_best <- w_tilde
   }
 
   # Expand all case-level outputs to the original row order.
