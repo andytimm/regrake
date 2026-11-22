@@ -1,5 +1,7 @@
 # regrake (development)
 
+* Fixed `rr_kl()` biasing continuous means downward, even when the sample
+  already matched the target.
 * Fixed ADMM updates that biased soft targets and could report convergence too
   early.
 * Fixed ranges around negative means and stabilized entropy/KL updates at small

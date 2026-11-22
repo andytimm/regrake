@@ -95,7 +95,7 @@ kl_loss <- function(x, target) {
 #' @param x Input vector
 #' @param target Target vector
 #' @param rho Proximal parameter
-#' @param scale Scale factor for KL divergence (default 0.5, matching the Python reference)
+#' @param scale Scale factor for generalized KL divergence (default 0.5)
 #' @return Updated vector minimizing KL divergence plus proximal term
 prox_kl <- function(x, target, rho, scale = 0.5) {
   check_loss_lengths(x, target)
@@ -107,5 +107,6 @@ prox_kl <- function(x, target, rho, scale = 0.5) {
     )
   }
 
-  prox_entropy(x, rho * scale, log(target))
+  # Cancel the derivative of the extra linear term in u * log(u).
+  prox_entropy(x, rho * scale, log(target) + 1)
 }
