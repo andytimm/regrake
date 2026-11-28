@@ -21,3 +21,4 @@ Updated vector minimizing weighted quadratic plus proximal term
 \description{
 Proximal operator for least squares loss
 }
+\keyword{internal}

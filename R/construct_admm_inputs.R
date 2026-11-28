@@ -43,7 +43,8 @@ resolve_term_target_key <- function(term, term_name, target_values) {
 
 get_mean_target_for_var <- function(variable, formula_spec, target_values) {
   for (term in formula_spec$terms) {
-    if (!is.null(term$interaction) || term$type != "exact" || !identical(term$variables, variable)) {
+    is_mean <- term$type == "exact" || isTRUE(term$relaxed_exact)
+    if (!is.null(term$interaction) || !is_mean || !identical(term$variables, variable)) {
       next
     }
 
@@ -172,6 +173,11 @@ construct_admm_inputs <- function(
   all_vars <- unique(unlist(lapply(formula_spec$terms, function(t) {
     t$variables
   })))
+  missing_vars <- setdiff(all_vars, names(data))
+  if (length(missing_vars)) {
+    stop("Sample data is missing raking variable(s): ", paste(missing_vars, collapse = ", "),
+         call. = FALSE)
+  }
   clean_formula <- as.formula(paste("~", paste(all_vars, collapse = " + ")))
 
   # Check for NAs in raking variables - always error, no silent dropping
@@ -220,6 +226,9 @@ construct_admm_inputs <- function(
       stop("Missing target values for term: ", term_name)
     }
     targets <- target_values$targets[[target_key]]
+    if (any(!is.finite(targets))) {
+      stop("Targets for '", term_name, "' must be finite.", call. = FALSE)
+    }
 
     # Initialize range bounds (only used for range constraints)
     range_lower <- NULL
@@ -251,6 +260,9 @@ construct_admm_inputs <- function(
       if (is_continuous) {
         # Continuous variable: design matrix row contains values
         raw_values <- mf[[term$variables]]
+        if (any(!is.finite(raw_values))) {
+          stop("Sample values for '", term_name, "' must be finite.", call. = FALSE)
+        }
         original_target <- targets
         target_label <- names(targets)[1]
         if (is.null(target_label) || !nzchar(target_label)) {
@@ -334,8 +346,9 @@ construct_admm_inputs <- function(
             variable = term$variables
           )
           if (term$type == "range") {
-            range_lower <- range_lower / targets
-            range_upper <- range_upper / targets
+            endpoints <- sort(c(range_lower, range_upper) / targets)
+            range_lower <- endpoints[1]
+            range_upper <- endpoints[2]
           }
           targets <- stats::setNames(1.0, target_label)
         }
@@ -484,6 +497,18 @@ construct_admm_inputs <- function(
       }
     }
 
+    if (!is_continuous && term$type %in% c("exact", "range")) {
+      empty <- Matrix::rowSums(design_blocks[[term_idx]]) == 0
+      lower <- if (term$type == "range") targets + range_lower else targets
+      upper <- if (term$type == "range") targets + range_upper else targets
+      impossible <- empty & (lower > 0 | upper < 0)
+      if (any(impossible)) {
+        stop("Infeasible hard constraint for '", term_name,
+             "': no sample rows for level(s) ", paste(names(targets)[impossible], collapse = ", "),
+             ".", call. = FALSE)
+      }
+    }
+
     # Create loss function based on term type
     if (!term$type %in% names(loss_types)) {
       stop("Unknown term type: ", term$type)
@@ -518,7 +543,8 @@ construct_admm_inputs <- function(
         fn <- loss_fn
         lo <- range_lower
         hi <- range_upper
-        function(x) sum(fn(x, lo, hi))
+        tgt <- loss_target
+        function(x) sum(fn(x - tgt, lo, hi))
       })
     }
 

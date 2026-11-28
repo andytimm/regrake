@@ -23,3 +23,4 @@ Clipped vector within bounds relative to target
 \description{
 Proximal operator for inequality constraints
 }
+\keyword{internal}

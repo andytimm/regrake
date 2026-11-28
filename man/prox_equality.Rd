@@ -19,3 +19,4 @@ Projected vector equal to target
 \description{
 Proximal operator for equality constraints
 }
+\keyword{internal}

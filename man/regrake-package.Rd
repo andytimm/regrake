@@ -19,5 +19,10 @@ Useful links:
 \author{
 \strong{Maintainer}: Andy Timm \email{timmandrew1@gmail.com} [copyright holder]
 
+Authors:
+\itemize{
+  \item Andy Timm \email{timmandrew1@gmail.com} [copyright holder]
+}
+
 }
 \keyword{internal}

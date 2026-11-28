@@ -50,21 +50,9 @@ test_that("ADMM converges with dummy regularizer", {
   # Use the dummy_reg instead of one of your more sophisticated regularizers.
   sol <- admm(F, losses, dummy_reg, lam = 1, verbose = FALSE)
 
-  # Check convergence criteria using compute_norms_and_epsilons.
-  norms <- compute_norms_and_epsilons(
-    sol$f,
-    sol$w,
-    sol$w,
-    sol$y,
-    sol$z,
-    sol$u,
-    F,
-    rho = 50,
-    eps_abs = 1e-5,
-    eps_rel = 1e-5
-  )
-  expect_lte(norms$r_norm, norms$eps_pri)
-  expect_lte(norms$s_norm, norms$eps_dual)
+  expect_true(sol$converged)
+  expect_lte(sol$primal_residual, sol$primal_tolerance)
+  expect_lte(sol$dual_residual, sol$dual_tolerance)
 
   # Also check that the weight vector is a probability distribution.
   expect_true(all(sol$w_best >= 0))

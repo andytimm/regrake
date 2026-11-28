@@ -12,7 +12,8 @@
 #'   - "survey_design": survey package design object
 #' @param pop_weights Column name in population_data containing weights (if pop_type = "weighted")
 #' @param regularizer Regularization method ("entropy", "zero", "kl", or "boolean")
-#' @param lambda Regularization strength (default = 1)
+#' @param lambda Positive regularization strength (default = 1). Use `regularizer = "zero"`
+#'   to turn off regularization.
 #' @param prior Optional prior weights used when `regularizer = "kl"`.
 #'   Must be a positive numeric vector of length `nrow(data)`. If it does not
 #'   sum to 1, it is normalized internally.
@@ -23,11 +24,11 @@
 #' @param bounds_method How to enforce bounds:
 #'   \describe{
 #'     \item{"soft"}{(Default) Uses regularizer clipping. Fast but bounds may be
-#'       slightly violated when targets conflict with bounds. Asymmetric bounds
-#'       are approximated as symmetric.}
+#'       violated. Asymmetric bounds are approximated by a wider symmetric interval.
+#'       Soft bounds do not apply to `"zero"` or `"boolean"` regularization.}
 #'     \item{"hard"}{Uses bounded simplex projection. Bounds are strictly enforced
 #'       but optimization may be slower and targets may be less closely matched
-#'       when bounds are binding.}
+#'       when bounds are binding. Incompatible with `"boolean"` regularization.}
 #'   }
 #' @param exact_tol Optional tolerance for exact constraints. When non-NULL, all
 #'   `rr_exact()` (and `rr_mean()`) constraints are converted to `rr_range()`
@@ -37,15 +38,14 @@
 #'   control. Default is NULL (exact constraints enforced strictly).
 #' @param normalize Logical. If TRUE (default), continuous variables are automatically
 #'   scaled by their target value for numerical stability. The achieved values are
-#'   reported in original units. Set to FALSE to disable this behavior.
+#'   reported in original units. For continuous soft losses, this also sets
+#'   the scale on which deviations are penalized. Set to FALSE to disable it.
 #' @param control List of control parameters for the ADMM solver:
 #'   \describe{
-#'     \item{margin_tol}{Margin-based convergence tolerance (default 1e-4). The ADMM
-#'       solver scales this by problem size to achieve approximately this level of
-#'       margin accuracy regardless of sample size or constraint count. For example,
-#'       `margin_tol = 0.001` targets ~0.1% max margin error. Internally computes
-#'       `eps = margin_tol / sqrt(m + 2*n)`. Set to NULL to use raw eps_abs/eps_rel
-#'       instead.}
+#'     \item{margin_tol}{ADMM residual tolerance (default 1e-4). Internally sets
+#'       `eps = margin_tol / sqrt(m + 2*n)`. It is not a guarantee on any
+#'       one reported margin. Check `balance` to see what the weights achieved.
+#'       Set to NULL to use raw eps_abs/eps_rel instead.}
 #'     \item{eps_abs}{Absolute convergence tolerance for ADMM residuals. Only used
 #'       when margin_tol is NULL. Note: the effective tolerance scales with
 #'       `sqrt(m + 2*n)`, so the same value behaves differently at different
@@ -56,15 +56,20 @@
 #'     \item{maxiter}{Maximum ADMM iterations (default 5000).}
 #'   }
 #' @param verbose Whether to print progress information
-#' @param ... Additional arguments passed to methods
+#' @param ... Reserved; must be empty.
 #'
 #' @return An object of class `"regrake"` containing:
-#'   \item{weights}{The optimal weights (sum to n)}
+#'   \item{weights}{Calibrated weights (sum to n), also available as `weights(fit)`.}
 #'   \item{balance}{Data frame comparing achieved vs target values with columns:
 #'     constraint (e.g., "exact_sex"), type ("exact" or "l2"), variable,
-#'     level, achieved, target, residual}
+#'     level, achieved, target, residual, lower, upper, and violation. The last
+#'     three are in the original units and are NA for soft targets. For
+#'     quantiles, the achieved value is the share at or below the cutoff.}
 #'   \item{solution}{Full solution details from solver}
-#'   \item{diagnostics}{Weight, convergence, and margin matching diagnostics}
+#'   \item{diagnostics}{Weight, convergence, and margin matching diagnostics.
+#'     `hard_constraints_violated` counts hard rows whose violation on the
+#'     solver scale exceeds `margin_tol` (or the primal residual tolerance
+#'     when raw tolerances are used).}
 #' @examples
 #' \donttest{
 #' set.seed(42)
@@ -105,14 +110,26 @@ regrake <- function(
   verbose = FALSE,
   ...
 ) {
+  rlang::check_dots_empty()
+  validate_control(control)
+  if (!is.numeric(lambda) || length(lambda) != 1 || !is.finite(lambda) || lambda <= 0) {
+    stop("lambda must be a single finite positive number; use regularizer = 'zero' for no regularization.", call. = FALSE)
+  }
+
   # Early input validation
   pop_type <- match.arg(pop_type)
   bounds_method <- match.arg(bounds_method)
   regularizer <- match.arg(regularizer, c("entropy", "zero", "kl", "boolean"))
   validate_inputs(formula, population_data, pop_type, pop_weights, bounds, bounds_method)
+  if (!is.data.frame(data) || nrow(data) == 0L) {
+    stop("data must be a data frame with at least one row.", call. = FALSE)
+  }
 
+  if (regularizer == "boolean" && bounds_method == "hard") {
+    stop("Hard bounds require positive weights and cannot be used with regularizer = 'boolean'.", call. = FALSE)
+  }
   if (!is.null(exact_tol)) {
-    if (!is.numeric(exact_tol) || length(exact_tol) != 1 || exact_tol <= 0) {
+    if (!is.numeric(exact_tol) || length(exact_tol) != 1 || !is.finite(exact_tol) || exact_tol <= 0) {
       stop("exact_tol must be a single positive number or NULL", call. = FALSE)
     }
   }
@@ -131,6 +148,7 @@ regrake <- function(
   if (!is.null(exact_tol)) {
     for (i in seq_along(formula_spec$terms)) {
       if (formula_spec$terms[[i]]$type == "exact") {
+        formula_spec$terms[[i]]$relaxed_exact <- TRUE
         formula_spec$terms[[i]]$type <- "range"
         formula_spec$terms[[i]]$params <- list(mode = "margin", margin = exact_tol)
       }
@@ -151,7 +169,8 @@ regrake <- function(
     population_data = population_data,
     formula_spec = formula_spec,
     pop_type = pop_type,
-    pop_weights = pop_weights
+    pop_weights = pop_weights,
+    continuous = vapply(data[intersect(formula_spec$variables, names(data))], is.numeric, logical(1))
   )
   if (verbose) {
     cat("Population data processed, targets computed\n")
@@ -192,7 +211,8 @@ regrake <- function(
 
   # Validate margin_tol if set
   if (!is.null(ctrl$margin_tol)) {
-    if (!is.numeric(ctrl$margin_tol) || length(ctrl$margin_tol) != 1 || ctrl$margin_tol <= 0) {
+    if (!is.numeric(ctrl$margin_tol) || length(ctrl$margin_tol) != 1 ||
+        !is.finite(ctrl$margin_tol) || ctrl$margin_tol <= 0) {
       stop("control$margin_tol must be a single positive number or NULL", call. = FALSE)
     }
   }
@@ -230,15 +250,28 @@ regrake <- function(
     start_time <- proc.time()
   }
 
+  case_groups <- NULL
+  # Boolean selection need not assign equal weights to identical cases.
+  # Leave infinite hard caps to the ungrouped path.
+  if (nrow(data) >= 256L && regularizer != "boolean" &&
+      (bounds_method != "hard" || all(is.finite(bounds)))) {
+    case_groups <- find_case_groups(admm_inputs$design_matrix, prior)
+  }
+  solver_prior <- if (is.null(case_groups)) prior else prior[case_groups$representatives]
+
   solution <- admm(
     F = admm_inputs$design_matrix,
     losses = admm_inputs$losses,
-    reg = create_regularizer(regularizer, prior = prior, k = k, limit = limit),
+    reg = create_regularizer(
+      regularizer, prior = solver_prior, k = k, limit = limit,
+      n_cases = if (is.null(case_groups)) NULL else nrow(data)
+    ),
     lam = lambda,
     control = ctrl,
     verbose = verbose,
     bounds = if (bounds_method == "hard") bounds else NULL,
-    bounds_method = bounds_method
+    bounds_method = bounds_method,
+    case_groups = case_groups
   )
 
   if (verbose) {
@@ -249,19 +282,22 @@ regrake <- function(
   if (!solution$converged) {
     warning(
       "ADMM solver did not converge within ", ctrl$maxiter, " iterations. ",
-      "Results may be unreliable. Consider increasing maxiter or adjusting lambda/rho.",
+      "Check `balance` and weight bounds before using the weights. If hard targets conflict ",
+      "with each other or the bounds, revise the constraints rather than increasing maxiter.",
       call. = FALSE
     )
   }
 
   # Step 7: Process results and compute diagnostics
   results <- process_admm_results(
-    solution, admm_inputs, formula_spec, verbose, normalize, regularizer
+    solution, admm_inputs, formula_spec, verbose, normalize, regularizer, ctrl$margin_tol
   )
 
   # Step 8: Add bounds information to diagnostics
   results$diagnostics$bounds <- bounds
   results$diagnostics$bounds_method <- bounds_method
+  results$diagnostics$bounds_applied <- bounds_method == "hard" ||
+    regularizer %in% c("entropy", "kl")
   results$diagnostics$bounds_violated <- check_bounds_violated(results$weights, bounds)
 
   if (verbose && results$diagnostics$bounds_violated) {
@@ -289,6 +325,27 @@ regrake <- function(
     ),
     class = "regrake"
   )
+}
+
+# Reject misspelled solver settings rather than silently fitting with defaults.
+validate_control <- function(control) {
+  keys <- c("maxiter", "rho", "margin_tol", "eps_abs", "eps_rel")
+  if (!is.list(control) || (length(control) &&
+      (is.null(names(control)) || any(!nzchar(names(control))) || anyDuplicated(names(control))))) {
+    stop("control must be a list with unique, non-empty names.", call. = FALSE)
+  }
+  unknown <- setdiff(names(control), keys)
+  if (length(unknown)) {
+    stop("Unknown control setting(s): ", paste(unknown, collapse = ", "), call. = FALSE)
+  }
+  for (key in intersect(names(control), c("rho", "maxiter", "eps_abs", "eps_rel"))) {
+    x <- control[[key]]
+    if (!is.numeric(x) || length(x) != 1 || !is.finite(x) || x < 0 ||
+        (key == "rho" && x == 0) ||
+        (key == "maxiter" && (x < 1 || x != floor(x) || x > .Machine$integer.max))) {
+      stop("Invalid control$", key, ". See ?regrake for allowed values.", call. = FALSE)
+    }
+  }
 }
 
 # Helper to validate and normalize prior weights for KL regularization
@@ -360,7 +417,8 @@ validate_inputs <- function(
     stop("pop_weights must be specified when pop_type = 'weighted'")
   }
 
-  if (length(bounds) != 2 || bounds[1] >= bounds[2] || bounds[1] <= 0) {
+  if (!is.numeric(bounds) || length(bounds) != 2 || any(!is.finite(bounds)) ||
+      bounds[1] >= bounds[2] || bounds[1] <= 0) {
     stop("bounds must be a vector of length 2 with 0 < min < max")
   }
 
@@ -377,7 +435,8 @@ create_regularizer <- function(
   regularizer,
   prior = NULL,
   limit = NULL,
-  k = NULL
+  k = NULL,
+  n_cases = NULL
 ) {
   # Validate regularizer type
   regularizer <- match.arg(
@@ -394,8 +453,9 @@ create_regularizer <- function(
     ),
     "entropy" = list(
       prox = function(w, lambda) {
-        prox_kl_reg(w, lambda, prior = NULL, limit = limit)
-      }
+        prox_kl_reg(w, lambda, limit = limit, n_cases = n_cases)
+      },
+      scale_weight_penalty = TRUE
     ),
     "kl" = {
       if (is.null(prior)) {
@@ -403,8 +463,9 @@ create_regularizer <- function(
       }
       list(
         prox = function(w, lambda) {
-          prox_kl_reg(w, lambda, prior = prior, limit = limit)
-        }
+          prox_kl_reg(w, lambda, prior = prior, limit = limit, n_cases = n_cases)
+        },
+        scale_weight_penalty = TRUE
       )
     },
     "boolean" = {
@@ -429,7 +490,8 @@ process_admm_results <- function(
   formula_spec,
   verbose,
   normalize = TRUE,
-  regularizer = "entropy"
+  regularizer = "entropy",
+  margin_tol = NULL
 ) {
   # Extract best weights from solution and scale to sum to sample size
   weights <- solution$w_best
@@ -456,12 +518,14 @@ process_admm_results <- function(
   # Result is weighted totals; divide by n to get proportions/means on same scale as targets
   achieved_values <- drop(as.matrix(admm_inputs$design_matrix %*% weights)) / n
 
-  # De-normalize continuous variable achieved values if normalization was applied
+  # Restore reported units; retain a per-row scale for hard-constraint checks.
+  scales <- rep(1, length(achieved_values))
   if (normalize && !is.null(admm_inputs$scale_factors)) {
     for (i in seq_along(admm_inputs$scale_factors)) {
       idx <- admm_inputs$scale_factors[[i]]$index
       scale <- admm_inputs$scale_factors[[i]]$scale
       achieved_values[idx] <- achieved_values[idx] * scale
+      scales[idx] <- scale
     }
   }
 
@@ -469,10 +533,13 @@ process_admm_results <- function(
   targets_flat <- unlist(lapply(admm_inputs$losses, function(l) l$original_target))
 
   # Build balance data frame
-  balance <- build_balance_df(formula_spec, admm_inputs$losses, achieved_values, targets_flat)
+  balance <- build_balance_df(formula_spec, admm_inputs$losses, achieved_values, targets_flat, scales)
+  hard_tolerance <- if (is.null(margin_tol)) solution$primal_tolerance else margin_tol
+  hard <- !is.na(balance$violation)
+  hard_violated <- sum(balance$violation[hard] / abs(scales[hard]) > hard_tolerance)
 
   # Compute diagnostics
-  kish_deff <- 1 + stats::var(weights) / mean(weights)^2
+  kish_deff <- mean(weights^2) / mean(weights)^2
   diagnostics <- list(
     # Weight properties
     weight_range = range(weights),
@@ -486,6 +553,9 @@ process_admm_results <- function(
     iterations = solution$iterations,
     primal_residual = solution$primal_residual,
     dual_residual = solution$dual_residual,
+    hard_constraints = sum(hard),
+    hard_constraints_violated = hard_violated,
+    hard_constraint_tolerance = hard_tolerance,
 
     # Margin matching quality (achieved_values already on proportion/mean scale)
     max_abs_diff = max(abs(achieved_values - targets_flat)),
@@ -533,7 +603,7 @@ max_pct_diff <- function(achieved, desired) {
 }
 
 # Helper to build balance data frame from formula_spec and results
-build_balance_df <- function(formula_spec, losses, achieved_values, targets_flat) {
+build_balance_df <- function(formula_spec, losses, achieved_values, targets_flat, scales) {
   # Build rows for each term
   rows <- vector("list", length(formula_spec$terms))
   start <- 1
@@ -559,6 +629,17 @@ build_balance_df <- function(formula_spec, losses, achieved_values, targets_flat
       level_names <- as.character(seq_len(n_levels))
     }
 
+    idx <- seq.int(start, end)
+    lo <- hi <- rep(NA_real_, n_levels)
+    if (term$type == "range") {
+      a <- targets_flat[idx] + loss$lower * scales[idx]
+      b <- targets_flat[idx] + loss$upper * scales[idx]
+      lo <- pmin(a, b)
+      hi <- pmax(a, b)
+    } else if (term$type %in% c("exact", "var", "quantile")) {
+      lo <- hi <- targets_flat[idx]
+    }
+
     rows[[i]] <- data.frame(
       constraint = constraint,
       type = term$type,
@@ -566,6 +647,8 @@ build_balance_df <- function(formula_spec, losses, achieved_values, targets_flat
       level = level_names,
       achieved = achieved_values[start:end],
       target = targets_flat[start:end],
+      lower = lo,
+      upper = hi,
       stringsAsFactors = FALSE
     )
 
@@ -575,6 +658,9 @@ build_balance_df <- function(formula_spec, losses, achieved_values, targets_flat
   # Combine all rows
   balance <- do.call(rbind, rows)
   balance$residual <- balance$achieved - balance$target
+  balance$violation <- pmax(balance$lower - balance$achieved, balance$achieved - balance$upper, 0)
+  balance <- balance[c("constraint", "type", "variable", "level", "achieved", "target",
+                       "residual", "lower", "upper", "violation")]
   rownames(balance) <- NULL
   balance
 }
@@ -595,6 +681,16 @@ is_symmetric_bounds <- function(bounds) {
 # Check if any weights violate bounds (for diagnostics)
 check_bounds_violated <- function(weights, bounds) {
   any(weights < bounds[1] - 1e-6) || any(weights > bounds[2] + 1e-6)
+}
+
+#' Extract calibrated weights
+#'
+#' @param object A regrake object.
+#' @param ... Unused.
+#' @return A numeric vector of weights in the original sample row order.
+#' @export
+weights.regrake <- function(object, ...) {
+  object$weights
 }
 
 #' Print method for regrake objects
@@ -650,7 +746,15 @@ print.regrake <- function(x, ...) {
     n,
     d$kish_deff
   ))
-  cat(sprintf("  Max margin diff:  %.2e\n", d$max_abs_diff))
+  if (!is.null(d$hard_constraints) && d$hard_constraints > 0) {
+    cat(sprintf("  Hard target misses: %d / %d (beyond tolerance)\n",
+                d$hard_constraints_violated, d$hard_constraints))
+  }
+  if (isTRUE(d$bounds_violated) || isFALSE(d$bounds_applied)) {
+    cat("  Weight bounds:    ",
+        if (isTRUE(d$bounds_violated)) "VIOLATED" else "not enforced by this regularizer",
+        "\n", sep = "")
+  }
 
   invisible(x)
 }
@@ -684,7 +788,10 @@ summary.regrake <- function(object, ...) {
       d$bounds[2],
       d$bounds_method
     ))
-    if (d$bounds_violated) {
+    if (isFALSE(d$bounds_applied)) {
+      cat(" -- NOT ENFORCED")
+    }
+    if (isTRUE(d$bounds_violated)) {
       cat(" -- VIOLATED")
     }
     cat("\n")
@@ -696,6 +803,11 @@ summary.regrake <- function(object, ...) {
   bal$achieved <- round(bal$achieved, 6)
   bal$target <- round(bal$target, 6)
   bal$residual <- round(bal$residual, 6)
+  if (!is.null(bal$violation)) {
+    bal$lower <- round(bal$lower, 6)
+    bal$upper <- round(bal$upper, 6)
+    bal$violation <- signif(bal$violation, 3)
+  }
   print(bal, row.names = FALSE)
 
   invisible(object)

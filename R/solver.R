@@ -112,72 +112,59 @@ projection_bounded_simplex <- function(v, lower, upper, z = 1) {
   pmax(pmin(v - theta, upper), lower)
 }
 
-#' Compute ADMM convergence metrics
-#'
-#' Computes primal and dual residual norms and their corresponding epsilon thresholds
-#' for ADMM convergence checking. Implementation follows Boyd et al. (2011) ADMM paper.
-#'
-#' @param f Current f vector
-#' @param w Current w vector
-#' @param w_old Previous w vector
-#' @param y Current y vector
-#' @param z Current z vector
-#' @param u Current u vector
-#' @param F Design matrix (sparse)
-#' @param rho ADMM penalty parameter
-#' @param eps_abs Absolute convergence tolerance
-#' @param eps_rel Relative convergence tolerance
-#' @return List containing s_norm (dual residual norm), r_norm (primal residual
-#'   norm), eps_pri (primal feasibility threshold), and eps_dual (dual
-#'   feasibility threshold)
-#' @keywords internal
-compute_norms_and_epsilons <- function(
-  f,
-  w,
-  w_old,
-  y,
-  z,
-  u,
-  F,
-  rho,
-  eps_abs,
-  eps_rel,
-  Fw = NULL
-) {
-  if (is.null(Fw)) {
-    Fw <- drop(as.matrix(F %*% w))
+# Solve (2q I + F'F) w = F' v + b without perturbing the objective.
+# Gram matrices can be dense even when F is sparse; only form a small one.
+factor_weight_system <- function(F, q = 1) {
+  m <- nrow(F)
+  n <- ncol(F)
+  if (min(m, n) > 512L) {
+    Q <- rbind(
+      cbind(2 * q * Matrix::Diagonal(n), Matrix::t(F)),
+      cbind(F, -Matrix::Diagonal(m))
+    )
+    # Pivoted sparse LU avoids the fragile indefinite Cholesky solve.
+    factor <- Matrix::lu(methods::as(Q, "generalMatrix"))
+    return(function(v, b) {
+      rhs <- c(b + as.numeric(Matrix::crossprod(F, v)), numeric(m))
+      as.numeric(Matrix::solve(factor, rhs))[seq_len(n)]
+    })
   }
+  if (m <= n) {
+    system <- Matrix::tcrossprod(F) + 2 * q * Matrix::Diagonal(nrow(F))
+    factor <- Matrix::Cholesky(system, LDL = FALSE)
+    function(v, b) {
+      half <- b / (2 * q)
+      rhs <- v - as.numeric(F %*% half)
+      half + as.numeric(Matrix::crossprod(F, Matrix::solve(factor, rhs)))
+    }
+  } else {
+    system <- Matrix::crossprod(F) + 2 * q * Matrix::Diagonal(ncol(F))
+    factor <- Matrix::Cholesky(system, LDL = FALSE)
+    function(v, b) {
+      rhs <- b + as.numeric(Matrix::crossprod(F, v))
+      as.numeric(Matrix::solve(factor, rhs))
+    }
+  }
+}
 
-  # Compute differences once
-  diff_fw <- Fw - f
-  diff_w <- w - w_old
-
-  # Cache shared computation
-  ss_fw <- sum(diff_fw^2)
-
-  # Dual residual: ||rho * [Fw-f, w-w_old, w-w_old]||
-  s_norm <- rho * sqrt(ss_fw + 2 * sum(diff_w^2))
-
-  # Primal residual: ||[f-Fw, 0, 0]|| - zeros don't contribute
-  r_norm <- sqrt(ss_fw)
-
-  # Total number of residual components
-  p <- length(f) + 2 * length(w)
-
-  # Compute norms directly without concatenation
-  w_sq_sum <- sum(w^2)
-  Ax_k_norm <- sqrt(sum(Fw^2) + 2 * w_sq_sum) # ||[Fw, w, w]||
-  Bz_k_norm <- sqrt(sum(f^2) + 2 * w_sq_sum) # ||[f, w, w]||
-  ATy_k_norm <- rho * sqrt(sum(y^2) + sum(z^2) + sum(u^2)) # ||rho * [y, z, u]||
-
-  eps_pri <- sqrt(p) * eps_abs + eps_rel * max(Ax_k_norm, Bz_k_norm)
-  eps_dual <- sqrt(p) * eps_abs + eps_rel * ATy_k_norm
+# The two blocks are (f, w_tilde, w_bar), updated first, and w,
+# updated second. The two weight blocks are scaled by sqrt(q).
+compute_norms_and_epsilons <- function(
+  f, w, w_old, w_tilde, w_bar, y, z, u, F, rho, eps_abs, eps_rel,
+  Fw = as.numeric(F %*% w), Fw_old = as.numeric(F %*% w_old), q = 1, n_cases = length(w)
+) {
+  r_norm <- sqrt(sum((f - Fw)^2) + q * (sum((w_tilde - w)^2) + sum((w_bar - w)^2)))
+  s_norm <- rho * sqrt(sum((Fw - Fw_old)^2) + 2 * q * sum((w - w_old)^2))
+  p <- length(f) + 2 * n_cases
+  consensus_norm <- sqrt(sum(Fw^2) + 2 * q * sum(w^2))
+  prox_norm <- sqrt(sum(f^2) + q * (sum(w_tilde^2) + sum(w_bar^2)))
+  dual_norm <- rho * sqrt(sum(y^2) + q * (sum(z^2) + sum(u^2)))
 
   list(
     s_norm = s_norm,
     r_norm = r_norm,
-    eps_pri = eps_pri,
-    eps_dual = eps_dual
+    eps_pri = sqrt(p) * eps_abs + eps_rel * max(consensus_norm, prox_norm),
+    eps_dual = sqrt(p) * eps_abs + eps_rel * dual_norm
   )
 }
 
@@ -188,8 +175,7 @@ compute_norms_and_epsilons <- function(
 #' functions subject to simplex constraints and regularization.
 #'
 #' The implementation uses sparse matrix operations and cached Cholesky factorization
-#' for efficiency. Numerical stability is ensured through careful matrix conditioning
-#' and damping.
+#' for efficiency.
 #'
 #' @param F Design matrix (converted to sparse internally)
 #' @param losses List of loss functions, each containing fn (loss function),
@@ -205,6 +191,8 @@ compute_norms_and_epsilons <- function(
 #'   bounds as ratios to uniform weight. Only used when bounds_method = "hard".
 #' @param bounds_method Method for enforcing bounds: "soft" (via regularizer limit,
 #'   default) or "hard" (via bounded simplex projection).
+#' @param case_groups Optional internal mapping from cases to representatives.
+#'   The caller must provide the representative regularizer prox.
 #' @return List containing f (final f vector), w (final weights), w_bar
 #'   (projected weights), w_tilde (regularized weights), y/z/u (dual variables),
 #'   and w_best (best solution found)
@@ -217,7 +205,8 @@ admm <- function(
   control = list(),
   verbose = FALSE,
   bounds = NULL,
-  bounds_method = "soft"
+  bounds_method = "soft",
+  case_groups = NULL
 ) {
   # Set defaults for control parameters
   ctrl <- list(
@@ -236,33 +225,34 @@ admm <- function(
   m <- nrow(F)
   n <- ncol(F)
 
-  # Pre-allocate vectors
-  rhs <- numeric(n + m)
-
-  # Initialize warm start values
-  f <- Matrix::rowMeans(F)
-  w <- rep(1 / n, n)
-  w_bar <- rep(1 / n, n)
-  w_tilde <- rep(1 / n, n)
+  # Scale representative columns by sqrt(count). Expanding x / sqrt(count)
+  # to cases is an isometry, so the weight solve and residual norms still apply.
+  if (is.null(case_groups)) {
+    f <- Matrix::rowMeans(F)
+    w <- rep(1 / n, n)
+  } else {
+    group_scale <- sqrt(case_groups$count)
+    F <- F[, case_groups$representatives, drop = FALSE] %*%
+      Matrix::Diagonal(x = group_scale)
+    w <- group_scale / n
+    f <- as.numeric(F %*% w)
+  }
+  w_bar <- w_tilde <- w
   y <- rep(0, m)
-  z <- rep(0, n)
-  u <- rep(0, n)
+  z <- u <- numeric(length(w))
 
-  # Cache matrix operations
-  # Note: This is a key difference from the Python implementation which uses QDLDL.
-  # While both are LDL^T factorizations, QDLDL (used in Python) is specifically
-  # designed for quasi-definite matrices and includes built-in regularization.
-  # Here we use R's sparse Cholesky with explicit damping for stability:
-  # 1. Construct the KKT matrix Q
-  Q <- rbind(
-    cbind(2 * Matrix::Diagonal(n), Matrix::t(F)),
-    cbind(F, -Matrix::Diagonal(m))
-  )
-  # 2. Add small diagonal perturbation for numerical stability
-  damp <- max(1e-8, max(Matrix::rowSums(abs(Q))) * 1e-6)
-  Q <- Q + damp * Matrix::Diagonal(nrow(Q))
-  # 3. Compute LDL^T factorization with permutation for sparsity
-  Q_factor <- Matrix::Cholesky(Q, LDL = TRUE, perm = TRUE)
+  boolean <- inherits(reg, "BooleanRegularizer")
+  hard_bounds <- !is.null(bounds) && bounds_method == "hard"
+  lower <- if (hard_bounds) bounds[1] / n else 0
+  upper <- if (hard_bounds) bounds[2] / n else Inf
+  # Match weight-block penalty q * rho to entropy/KL curvature (~ lam * n)
+  # only for regularizers that explicitly opt in (custom/zero/boolean stay at 1).
+  q <- if (!boolean && isTRUE(reg$scale_weight_penalty)) {
+    max(1, lam * n / ctrl$rho)
+  } else {
+    1
+  }
+  solve_weights <- factor_weight_system(F, q)
 
   # Pre-process losses
   ct_cum <- 0
@@ -296,22 +286,25 @@ admm <- function(
       }
     }
 
-    # Update w_tilde and w_bar
-    w_tilde <- reg$prox(w - z, lam / ctrl$rho)
-
-    # Use bounded simplex projection if hard bounds requested
-    if (!is.null(bounds) && bounds_method == "hard") {
-      w_bar <- projection_bounded_simplex(w - u, bounds[1] / n, bounds[2] / n)
+    # Evaluate weight updates in per-case units, including the hard caps.
+    if (is.null(case_groups)) {
+      w_tilde <- reg$prox(w - z, lam / (q * ctrl$rho))
+      if (hard_bounds) {
+        w_bar <- projection_bounded_simplex(w - u, lower, upper)
+      } else {
+        w_bar <- projection_simplex(w - u)
+      }
     } else {
-      w_bar <- projection_simplex(w - u)
+      w_tilde <- group_scale * reg$prox((w - z) / group_scale, lam / (q * ctrl$rho))
+      w_bar <- group_scale * projection_grouped_simplex(
+        (w - u) / group_scale, case_groups$count, lower, upper
+      )
     }
 
-    # Solve for w_new using cached factorization
-    Ft_fy <- Matrix::crossprod(F, f + y)
-    rhs[1:n] <- Ft_fy + w_tilde + z + w_bar + u
-    w_new <- Matrix::solve(Q_factor, rhs)[1:n]
+    w_new <- solve_weights(f + y, q * (w_tilde + z + w_bar + u))
 
     w_old <- w
+    Fw_old <- Fw_all
     w <- w_new
 
     # Compute F %*% w once - used for dual updates, convergence, and next iteration's f update
@@ -327,6 +320,8 @@ admm <- function(
       f = f,
       w = w,
       w_old = w_old,
+      w_tilde = w_tilde,
+      w_bar = w_bar,
       y = y,
       z = z,
       u = u,
@@ -334,7 +329,10 @@ admm <- function(
       rho = ctrl$rho,
       eps_abs = ctrl$eps_abs,
       eps_rel = ctrl$eps_rel,
-      Fw = Fw_all
+      Fw = Fw_all,
+      Fw_old = Fw_old,
+      q = q,
+      n_cases = n
     )
 
     if (verbose && k %% 50 == 0) {
@@ -348,7 +346,7 @@ admm <- function(
     }
 
     # Track best solution for boolean regularizer
-    if (inherits(reg, "BooleanRegularizer")) {
+    if (boolean) {
       ct_cum <- 0
       objective <- 0
       for (l in losses) {
@@ -369,8 +367,8 @@ admm <- function(
       }
     }
 
-    # Check for numerical issues (before convergence so NaN doesn't slip through)
-    if (is.nan(norms$r_norm) || is.nan(norms$s_norm)) {
+    # Infinite residuals or thresholds cannot certify convergence either.
+    if (!all(is.finite(c(norms$r_norm, norms$s_norm, norms$eps_pri, norms$eps_dual)))) {
       stop(
         "Numerical error in optimization. This usually indicates a poorly formulated ",
         "problem. Common causes include excessively high or low values of lambda or rho."
@@ -384,7 +382,22 @@ admm <- function(
     }
   }
 
-  if (!inherits(reg, "BooleanRegularizer")) {
+  if (!boolean) {
+    w_best <- w_bar
+  } else if (converged) {
+    # Earlier selections can score better by violating a hard constraint.
+    # Only the current selection participated in the convergence check.
+    w_best <- w_tilde
+  }
+
+  # Expand all case-level outputs to the original row order.
+  if (!is.null(case_groups)) {
+    expand <- function(x) (x / group_scale)[case_groups$group]
+    w <- expand(w)
+    w_bar <- expand(w_bar)
+    w_tilde <- expand(w_tilde)
+    z <- expand(z)
+    u <- expand(u)
     w_best <- w_bar
   }
 
@@ -401,6 +414,9 @@ admm <- function(
     converged = converged,
     iterations = k,
     primal_residual = norms$r_norm,
-    dual_residual = norms$s_norm
+    dual_residual = norms$s_norm,
+    primal_tolerance = norms$eps_pri,
+    dual_tolerance = norms$eps_dual,
+    weight_penalty_scale = q
   )
 }

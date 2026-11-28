@@ -117,6 +117,14 @@ test_that("boolean regularizer handles edge cases", {
   expect_equal(result, rep(1 / 3, 3))
 
   # Error on invalid k
-  expect_error(prox_boolean_reg(w, 0.5, k = 0), "k must be between")
-  expect_error(prox_boolean_reg(w, 0.5, k = 4), "k must be between")
+  expect_error(prox_boolean_reg(w, 0.5, k = 0), "k must be a whole number")
+  expect_error(prox_boolean_reg(w, 0.5, k = 4), "k must be a whole number")
+})
+
+test_that("entropy prox is stable when the Lambert W argument would overflow", {
+  x <- c(-1e-4, 0, 0.025, 0.25)
+  tau <- 2e-5
+  u <- prox_entropy(x, tau, log(1 / 40))
+  expect_true(all(is.finite(u) & u > 0))
+  expect_equal(u + tau * (log(u) + 1 - log(1 / 40)), x, tolerance = 1e-12)
 })

@@ -29,184 +29,41 @@ test_that("projection_simplex handles edge cases", {
   expect_equal(sum(result3), 1)
 })
 
-# Test compute_norms_and_epsilons ------------------------------------------------
-
-test_that("compute_norms_and_epsilons basic functionality", {
-  # Setup test data
-  n <- 5 # number of samples
-  m <- 3 # number of constraints
-  set.seed(42)
-
-  # Create test inputs
-  F <- matrix(rnorm(m * n), nrow = m)
-  w <- runif(n)
-  w <- w / sum(w) # normalize to sum to 1
-  w_old <- runif(n)
-  w_old <- w_old / sum(w_old)
-  f <- rnorm(m)
-  y <- rnorm(m)
-  z <- rnorm(n)
-  u <- rnorm(n)
-  rho <- 50
+test_that("ADMM residuals include all three consensus blocks", {
+  F <- matrix(c(0, 1, 1, 0, 1, 0), nrow = 2)
+  w <- c(0.2, 0.3, 0.5)
+  w_old <- c(0.1, 0.2, 0.7)
+  w_tilde <- c(0.1, 0.3, 0.6)
+  w_bar <- c(0.25, 0.25, 0.5)
+  A <- rbind(F, diag(3), diag(3))
+  rho <- 5
   eps_abs <- 1e-5
-  eps_rel <- 1e-5
-
-  # Compute norms and epsilons
+  eps_rel <- 1e-4
+  f <- as.numeric(F %*% w)  # Margins agree but weights do not.
+  prox <- c(f, w_tilde, w_bar)
+  dual <- seq_len(nrow(A)) / 100
   result <- compute_norms_and_epsilons(
-    f,
-    w,
-    w_old,
-    y,
-    z,
-    u,
-    F,
-    rho,
-    eps_abs,
-    eps_rel
+    f, w, w_old, w_tilde, w_bar, dual[1:2], dual[3:5], dual[6:8],
+    F, rho, eps_abs, eps_rel
   )
-
-  # Test structure
-  expect_type(result, "list")
-  expect_named(result, c("s_norm", "r_norm", "eps_pri", "eps_dual"))
-
-  # Test values are non-negative
-  expect_gte(result$s_norm, 0)
-  expect_gte(result$r_norm, 0)
-  expect_gte(result$eps_pri, 0)
-  expect_gte(result$eps_dual, 0)
-
-  # Test manual calculations
-  Fw <- drop(as.matrix(F %*% w))
-  # Residuals exactly as in Python
-  s <- rho * c(Fw - f, w - w_old, w - w_old)
-  r <- c(f - Fw, w - w, w - w)
-  expect_equal(result$s_norm, sqrt(sum(s^2)))
-  expect_equal(result$r_norm, sqrt(sum(r^2)))
-
-  # Test epsilon calculations
-  p <- nrow(F) + 2 * length(w)
-  Ax_k_norm <- sqrt(sum(c(Fw, w, w)^2))
-  Bz_k_norm <- sqrt(sum(c(f, w, w)^2))
-  ATy_k_norm <- sqrt(sum((rho * c(y, z, u))^2))
-  expect_equal(
-    result$eps_pri,
-    sqrt(p) * eps_abs + eps_rel * max(Ax_k_norm, Bz_k_norm)
-  )
-  expect_equal(result$eps_dual, sqrt(p) * eps_abs + eps_rel * ATy_k_norm)
+  norm2 <- function(x) sqrt(sum(x^2))
+  expect_equal(result$r_norm, norm2(prox - A %*% w))
+  expect_equal(result$s_norm, rho * norm2(A %*% (w - w_old)))
+  expect_equal(result$eps_pri,
+    sqrt(nrow(A)) * eps_abs + eps_rel * max(norm2(prox), norm2(A %*% w)))
+  expect_equal(result$eps_dual,
+    sqrt(nrow(A)) * eps_abs + eps_rel * rho * norm2(dual))
 })
 
-test_that("compute_norms_and_epsilons handles edge cases", {
-  n <- 3
-  m <- 2
-
-  # Test with zero vectors
-  zero_result <- compute_norms_and_epsilons(
-    f = rep(0, m),
-    w = rep(0, n),
-    w_old = rep(0, n),
-    y = rep(0, m),
-    z = rep(0, n),
-    u = rep(0, n),
-    F = matrix(0, nrow = m, ncol = n),
-    rho = 1,
-    eps_abs = 1e-5,
-    eps_rel = 1e-5
-  )
-
-  expect_equal(zero_result$s_norm, 0)
-  expect_equal(zero_result$r_norm, 0)
-  expect_gt(zero_result$eps_pri, 0) # Should still be positive due to eps_abs
-  expect_gt(zero_result$eps_dual, 0)
-
-  # Test with sparse matrix input
-  sparse_F <- Matrix::Matrix(matrix(c(1, 0, 0, 1), nrow = 2), sparse = TRUE)
-  sparse_result <- compute_norms_and_epsilons(
-    f = c(1, 1),
-    w = c(1, 1),
-    w_old = c(0, 0),
-    y = c(0, 0),
-    z = c(0, 0),
-    u = c(0, 0),
-    F = sparse_F,
-    rho = 1,
-    eps_abs = 1e-5,
-    eps_rel = 1e-5
-  )
-
-  expect_type(sparse_result, "list")
-  expect_true(all(sapply(sparse_result, is.numeric)))
-})
-
-test_that("compute_norms_and_epsilons is invariant to scaling (F fixed)", {
-  n <- 4
-  m <- 3
-  set.seed(42)
-
-  # Base F and vectors
-  F <- matrix(rnorm(m * n), nrow = m)
-  w <- runif(n)
-  w_old <- runif(n)
-  f <- rnorm(m)
-  y <- rnorm(m)
-  z <- rnorm(n)
-  u <- rnorm(n)
-
-  eps_abs_val <- 1e-5
-  eps_rel_val <- 1e-5
-
-  base_result <- compute_norms_and_epsilons(
-    f,
-    w,
-    w_old,
-    y,
-    z,
-    u,
-    F,
-    rho = 1,
-    eps_abs = eps_abs_val,
-    eps_rel = eps_rel_val
-  )
-
-  # Scale only the vectors by alpha (F is fixed)
-  alpha <- 2
-  scaled_result <- compute_norms_and_epsilons(
-    alpha * f,
-    alpha * w,
-    alpha * w_old,
-    alpha * y,
-    alpha * z,
-    alpha * u,
-    F,
-    rho = 1,
-    eps_abs = eps_abs_val,
-    eps_rel = eps_rel_val
-  )
-
-  p <- nrow(F) + 2 * length(w)
-
-  # For eps thresholds, only the relative term scales:
-  #   base: eps_pri = sqrt(p)*eps_abs + eps_rel * R
-  #   scaled: eps_pri = sqrt(p)*eps_abs + eps_rel * (α * R)
-  # So expected scaled_eps_pri = sqrt(p)*eps_abs + α*(base_eps_pri - sqrt(p)*eps_abs)
-  expected_eps_pri <- sqrt(p) *
-    eps_abs_val +
-    alpha * (base_result$eps_pri - sqrt(p) * eps_abs_val)
-  expected_eps_dual <- sqrt(p) *
-    eps_abs_val +
-    alpha * (base_result$eps_dual - sqrt(p) * eps_abs_val)
-
-  expect_equal(
-    scaled_result$r_norm,
-    alpha * base_result$r_norm,
-    tolerance = 1e-10
-  )
-  expect_equal(
-    scaled_result$s_norm,
-    alpha * base_result$s_norm,
-    tolerance = 1e-10
-  )
-  expect_equal(scaled_result$eps_pri, expected_eps_pri, tolerance = 1e-10)
-  expect_equal(scaled_result$eps_dual, expected_eps_dual, tolerance = 1e-10)
+test_that("factored weight updates solve the unperturbed system", {
+  for (n in c(3, 6)) {
+    F <- matrix(rep(c(1, 0, 2, 2, 0, 0), length.out = 4 * n), nrow = 4)
+    v <- c(0.2, 0.4, -0.5, 0.6)
+    b <- seq_len(n) / n
+    expected <- drop(solve(crossprod(F) + 2 * diag(n), crossprod(F, v) + b))
+    update <- factor_weight_system(Matrix::Matrix(F, sparse = TRUE))
+    expect_equal(update(v, b), expected, tolerance = 1e-12)
+  }
 })
 
 # Test ADMM solver ---------------------------------------------------------------
@@ -337,21 +194,9 @@ test_that("ADMM solver converges with different regularizers", {
     expect_true(all(sol$w_best >= 0))
     expect_equal(sum(sol$w_best), 1, tolerance = 1e-6)
 
-    # Check convergence
-    norms <- compute_norms_and_epsilons(
-      sol$f,
-      sol$w,
-      sol$w,
-      sol$y,
-      sol$z,
-      sol$u,
-      F,
-      rho = 50,
-      eps_abs = 1e-5,
-      eps_rel = 1e-5
-    )
-    expect_lte(norms$r_norm, norms$eps_pri)
-    expect_lte(norms$s_norm, norms$eps_dual)
+    expect_true(sol$converged)
+    expect_lte(sol$primal_residual, sol$primal_tolerance)
+    expect_lte(sol$dual_residual, sol$dual_tolerance)
   }
 })
 
@@ -434,23 +279,9 @@ test_that("Cholesky solver is stable with different condition numbers", {
     expect_false(any(is.na(sol$w_best)))
     expect_false(any(is.na(sol$w)))
 
-    # Check convergence
-    norms <- compute_norms_and_epsilons(
-      sol$f,
-      sol$w,
-      sol$w,
-      sol$y,
-      sol$z,
-      sol$u,
-      F,
-      rho = 50,
-      eps_abs = 1e-5,
-      eps_rel = 1e-5
-    )
-    expect_false(any(is.na(norms$r_norm)))
-    expect_false(any(is.na(norms$s_norm)))
-    expect_lte(norms$r_norm, norms$eps_pri)
-    expect_lte(norms$s_norm, norms$eps_dual)
+    expect_true(isTRUE(sol$converged))
+    expect_lte(sol$primal_residual, sol$primal_tolerance)
+    expect_lte(sol$dual_residual, sol$dual_tolerance)
   }
 })
 

@@ -13,7 +13,7 @@ prox_kl(x, target, rho, scale = 0.5)
 
 \item{rho}{Proximal parameter}
 
-\item{scale}{Scale factor for KL divergence (default 0.5, matching the Python reference)}
+\item{scale}{Scale factor for generalized KL divergence (default 0.5)}
 }
 \value{
 Updated vector minimizing KL divergence plus proximal term
@@ -21,3 +21,4 @@ Updated vector minimizing KL divergence plus proximal term
 \description{
 Proximal operator for KL divergence loss
 }
+\keyword{internal}

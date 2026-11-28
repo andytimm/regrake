@@ -136,7 +136,7 @@ test_that("Kish deff/ESS are computed correctly", {
   w <- result$weights
   n <- length(w)
 
-  expected_deff <- 1 + var(w) / mean(w)^2
+  expected_deff <- n * sum(w^2) / sum(w)^2
   expected_ess <- n / expected_deff
 
   expect_equal(result$diagnostics$kish_deff, expected_deff)
@@ -157,7 +157,7 @@ test_that("print.regrake() produces expected output", {
   expect_match(output_str, "Converged")
   expect_match(output_str, "Weight range")
   expect_match(output_str, "Kish ESS")
-  expect_match(output_str, "Max margin diff")
+  expect_match(output_str, "Hard target misses")
 })
 
 test_that("print.regrake() returns invisible result", {

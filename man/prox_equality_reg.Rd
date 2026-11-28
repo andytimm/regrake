@@ -17,3 +17,4 @@ Original vector (identity operation)
 \description{
 Proximal operator for equality regularizer
 }
+\keyword{internal}

@@ -205,11 +205,10 @@ test_that("kl prox matches optimization solution", {
   # CVXR solution
   library(CVXR)
   fhat <- CVXR::Variable(m, nonneg = TRUE)
-  # Match Python test formulation
   objective <- CVXR::Minimize(
     0.5 *
       (-CVXR::sum_entries(CVXR::entr(fhat)) -
-        CVXR::sum_entries(fhat * log(fdes))) +
+        CVXR::sum_entries(fhat * log(fdes) + fhat - fdes)) +
       1 / (2 * rho) * CVXR::sum_squares(fhat - f)
   )
   prob <- CVXR::Problem(objective)
@@ -234,8 +233,10 @@ test_that("proximal operators handle edge cases", {
   expect_true(any(is.na(prox_least_squares(x_na, target_na, rho))))
   expect_true(any(is.na(prox_kl(x_na, target_na, rho))))
 
-  # Test KL with non-positive values
-  expect_error(prox_kl(c(0, 1), c(1, 1), rho), class = "regrake_domain_error")
+  # The prox accepts any real input, but still needs positive targets.
+  x <- c(-1, 0, 1)
+  u <- prox_kl(x, rep(1, 3), rho)
+  expect_equal(u + 0.5 * rho * log(u), x)
   expect_error(prox_kl(c(1, 1), c(0, 1), rho), class = "regrake_domain_error")
 })
 

@@ -44,7 +44,8 @@ regrake(
 
 \item{regularizer}{Regularization method ("entropy", "zero", "kl", or "boolean")}
 
-\item{lambda}{Regularization strength (default = 1)}
+\item{lambda}{Positive regularization strength (default = 1). Use \code{regularizer = "zero"}
+to turn off regularization.}
 
 \item{prior}{Optional prior weights used when \code{regularizer = "kl"}.
 Must be a positive numeric vector of length \code{nrow(data)}. If it does not
@@ -59,11 +60,11 @@ is between 0.3 and 3 times the "average" weight of 1. Default is \code{c(0.1, 10
 \item{bounds_method}{How to enforce bounds:
 \describe{
 \item{"soft"}{(Default) Uses regularizer clipping. Fast but bounds may be
-slightly violated when targets conflict with bounds. Asymmetric bounds
-are approximated as symmetric.}
+violated. Asymmetric bounds are approximated by a wider symmetric interval.
+Soft bounds do not apply to \code{"zero"} or \code{"boolean"} regularization.}
 \item{"hard"}{Uses bounded simplex projection. Bounds are strictly enforced
 but optimization may be slower and targets may be less closely matched
-when bounds are binding.}
+when bounds are binding. Incompatible with \code{"boolean"} regularization.}
 }}
 
 \item{exact_tol}{Optional tolerance for exact constraints. When non-NULL, all
@@ -75,16 +76,15 @@ control. Default is NULL (exact constraints enforced strictly).}
 
 \item{normalize}{Logical. If TRUE (default), continuous variables are automatically
 scaled by their target value for numerical stability. The achieved values are
-reported in original units. Set to FALSE to disable this behavior.}
+reported in original units. For continuous soft losses, this also sets
+the scale on which deviations are penalized. Set to FALSE to disable it.}
 
 \item{control}{List of control parameters for the ADMM solver:
 \describe{
-\item{margin_tol}{Margin-based convergence tolerance (default 1e-4). The ADMM
-solver scales this by problem size to achieve approximately this level of
-margin accuracy regardless of sample size or constraint count. For example,
-\code{margin_tol = 0.001} targets ~0.1\% max margin error. Internally computes
-\code{eps = margin_tol / sqrt(m + 2*n)}. Set to NULL to use raw eps_abs/eps_rel
-instead.}
+\item{margin_tol}{ADMM residual tolerance (default 1e-4). Internally sets
+\code{eps = margin_tol / sqrt(m + 2*n)}. It is not a guarantee on any
+one reported margin. Check \code{balance} to see what the weights achieved.
+Set to NULL to use raw eps_abs/eps_rel instead.}
 \item{eps_abs}{Absolute convergence tolerance for ADMM residuals. Only used
 when margin_tol is NULL. Note: the effective tolerance scales with
 \code{sqrt(m + 2*n)}, so the same value behaves differently at different
@@ -97,16 +97,21 @@ when margin_tol is NULL. Default 1e-5.}
 
 \item{verbose}{Whether to print progress information}
 
-\item{...}{Additional arguments passed to methods}
+\item{...}{Reserved; must be empty.}
 }
 \value{
 An object of class \code{"regrake"} containing:
-\item{weights}{The optimal weights (sum to n)}
+\item{weights}{Calibrated weights (sum to n), also available as \code{weights(fit)}.}
 \item{balance}{Data frame comparing achieved vs target values with columns:
 constraint (e.g., "exact_sex"), type ("exact" or "l2"), variable,
-level, achieved, target, residual}
+level, achieved, target, residual, lower, upper, and violation. The last
+three are in the original units and are NA for soft targets. For
+quantiles, the achieved value is the share at or below the cutoff.}
 \item{solution}{Full solution details from solver}
-\item{diagnostics}{Weight, convergence, and margin matching diagnostics}
+\item{diagnostics}{Weight, convergence, and margin matching diagnostics.
+\code{hard_constraints_violated} counts hard rows whose violation on the
+solver scale exceeds \code{margin_tol} (or the primal residual tolerance
+when raw tolerances are used).}
 }
 \description{
 Optimal representative sample weighting

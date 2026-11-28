@@ -9,6 +9,6 @@
 "_PACKAGE"
 
 #' @importFrom stats as.formula complete.cases contrasts model.frame model.matrix
-#'   sd setNames terms weights
+#' @importFrom stats sd setNames terms weights
 #' @importFrom digest digest
 NULL

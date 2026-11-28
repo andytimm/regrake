@@ -8,7 +8,8 @@ process_pop_data(
   population_data,
   pop_type,
   pop_weights = NULL,
-  formula_spec = NULL
+  formula_spec = NULL,
+  continuous = NULL
 )
 }
 \arguments{

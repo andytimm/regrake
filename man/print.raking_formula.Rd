@@ -19,3 +19,4 @@ Displays a human-readable representation of a raking formula.
 This function shows each term in the formula in a structured format,
 making it easy to understand complex formulas with multiple constraints.
 }
+\keyword{internal}
