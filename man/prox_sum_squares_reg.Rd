@@ -17,3 +17,4 @@ Updated vector minimizing sum squares plus proximal term
 \description{
 Proximal operator for sum squares regularizer
 }
+\keyword{internal}

@@ -21,3 +21,4 @@ Updated vector minimizing KL divergence plus proximal term
 \description{
 Proximal operator for KL divergence loss
 }
+\keyword{internal}

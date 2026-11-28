@@ -79,6 +79,7 @@ prox_entropy <- function(x, tau, log_prior = 0) {
 #' @param limit Optional upper bound on weight magnitudes
 #' @param n_cases Original sample size, when evaluating representative cases
 #' @return Updated vector minimizing KL divergence plus proximal term
+#' @keywords internal
 prox_kl_reg <- function(w, lam, prior = NULL, limit = NULL, n_cases = NULL) {
   if (is.null(n_cases)) n_cases <- length(w)
   if (is.null(prior)) {
@@ -95,6 +96,7 @@ prox_kl_reg <- function(w, lam, prior = NULL, limit = NULL, n_cases = NULL) {
 #' @param w Input vector
 #' @param lam Regularization parameter
 #' @return Original vector (identity operation)
+#' @keywords internal
 prox_equality_reg <- function(w, lam) {
   w
 }
@@ -103,6 +105,7 @@ prox_equality_reg <- function(w, lam) {
 #' @param w Input vector
 #' @param lam Regularization parameter
 #' @return Updated vector minimizing sum squares plus proximal term
+#' @keywords internal
 prox_sum_squares_reg <- function(w, lam) {
   w / (1 + 2 * lam)
 }
@@ -117,10 +120,12 @@ prox_sum_squares_reg <- function(w, lam) {
 #' @param lam Regularization parameter (unused, kept for interface consistency)
 #' @param k Number of samples to select
 #' @return Vector with k non-zero entries, each equal to 1/k
+#' @keywords internal
 prox_boolean_reg <- function(w, lam, k) {
   n <- length(w)
-  if (k < 1 || k > n) {
-    rlang::abort("k must be between 1 and length(w)")
+  if (!is.numeric(k) || length(k) != 1 || !is.finite(k) ||
+      k < 1 || k > n || k != floor(k)) {
+    rlang::abort("k must be a whole number between 1 and the sample size")
   }
   result <- rep(0, n)
   top_k_idx <- order(w, decreasing = TRUE)[1:k]

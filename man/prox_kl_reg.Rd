@@ -23,3 +23,4 @@ Updated vector minimizing KL divergence plus proximal term
 \description{
 Proximal operator for KL regularizer
 }
+\keyword{internal}

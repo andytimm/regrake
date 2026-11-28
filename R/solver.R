@@ -245,7 +245,13 @@ admm <- function(
   hard_bounds <- !is.null(bounds) && bounds_method == "hard"
   lower <- if (hard_bounds) bounds[1] / n else 0
   upper <- if (hard_bounds) bounds[2] / n else Inf
-  q <- 1
+  # Match weight-block penalty q * rho to entropy/KL curvature (~ lam * n)
+  # only for regularizers that explicitly opt in (custom/zero/boolean stay at 1).
+  q <- if (!boolean && isTRUE(reg$scale_weight_penalty)) {
+    max(1, lam * n / ctrl$rho)
+  } else {
+    1
+  }
   solve_weights <- factor_weight_system(F, q)
 
   # Pre-process losses

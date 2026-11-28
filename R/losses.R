@@ -36,6 +36,7 @@ equality_loss <- function(x, target) {
 #' @param target Target vector
 #' @param rho Proximal parameter (unused for equality constraints)
 #' @return Projected vector equal to target
+#' @keywords internal
 prox_equality <- function(x, target, rho) {
   target
 }
@@ -54,6 +55,7 @@ least_squares_loss <- function(x, target, diag_weight = 1) {
 #' @param tau Proximal parameter (1/rho)
 #' @param diag_weight Numeric scalar or vector of weights for each element (default 1)
 #' @return Updated vector minimizing weighted quadratic plus proximal term
+#' @keywords internal
 prox_least_squares <- function(x, target, tau, diag_weight = 1) {
   # tau is passed as 1/ρ, so set r = 1/tau = ρ.
   # Matches Python: (diag_weight^2 * fdes + f / lam) / (diag_weight^2 + 1 / lam)
@@ -76,6 +78,7 @@ inequality_loss <- function(x, lower, upper) {
 #' @param lower Lower bound
 #' @param upper Upper bound
 #' @return Clipped vector within bounds relative to target
+#' @keywords internal
 prox_inequality <- function(x, target, rho, lower, upper) {
   # Clip x - target to [lower, upper], then add target back
   target + pmin(pmax(x - target, lower), upper)
@@ -97,6 +100,7 @@ kl_loss <- function(x, target) {
 #' @param rho Proximal parameter
 #' @param scale Scale factor for generalized KL divergence (default 0.5)
 #' @return Updated vector minimizing KL divergence plus proximal term
+#' @keywords internal
 prox_kl <- function(x, target, rho, scale = 0.5) {
   check_loss_lengths(x, target)
 

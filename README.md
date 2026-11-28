@@ -1,9 +1,8 @@
 # regrake
 
-`regrake` provides an interface for regularized raking in R. 
+`regrake` is an R package for **regularized survey raking**, following [Barratt et al. (2021)](https://web.stanford.edu/~boyd/papers/pdf/optimal_representative_sampling.pdf).
 
-This more general 
-formulation of the weighting problem, following [Barratt et al. (2021)](https://web.stanford.edu/~boyd/papers/pdf/optimal_representative_sampling.pdf)'s approach, enables more flexible functional forms in adherence to population targets, meaningful regularization, and ultimately more expressive and efficient survey weights.
+Traditional raking forces exact matches on categorical margins and stops there. Formulating weighting as a convex optimization problem opens up a much wider toolkit: you can match key margins exactly, keep joint cells or lower-priority targets close with soft penalties (`rr_l2()`, `rr_kl()`) or intervals (`rr_range()`), include continuous moments and quantiles (`rr_mean()`, `rr_var()`, `rr_quantile()`), and regularize or bound the weights so variance doesn't blow up.
 
 ## Installation
 
@@ -47,56 +46,52 @@ fit <- regrake(
 )
 
 fit
-head(fit$weights)
+head(weights(fit))
 fit$balance
+fit$diagnostics[c("converged", "bounds_violated", "weight_range", "kish_ess")]
 ```
 
-## Formula interface
+## Constraints and population formats
 
-Constraint helpers include:
+Constraints compose with `+` in a one-sided formula:
 
-- `rr_exact()`: exact matching
-- `rr_l2()`:  least-squares matching
-- `rr_kl()`: KL matching
-- `rr_range()` / `rr_between()`: bounded matching
-- `rr_mean()`: continuous mean matching
-- `rr_var()`: continuous variance matching
-- `rr_quantile(x, p)`: quantile matching
+- **Hard targets:** `rr_exact()` (categorical margins or interactions), `rr_mean()` (continuous means), `rr_var()`, `rr_quantile()`, and `rr_range()` / `rr_between()` (intervals). Group same-type variables with `+`, e.g. `rr_exact(sex + age_group)`.
+- **Soft targets:** `rr_l2()` and `rr_kl()` pull weighted estimates toward targets without requiring an exact hit — useful for noisy joint cells or secondary variables.
 
-Variables sharing a constraint type can be combined with `+` inside the wrapper
-(for example `rr_exact(sex + age_group)`). Interactions use `:` (for example
-`rr_l2(sex:age_group)`).
+Set `pop_type` to match how your targets are stored:
 
-## Population target formats
+| `pop_type` | Expected input |
+| --- | --- |
+| `"proportions"` | `variable` / `level` / `target` table (margins, joint cells, and continuous statistics). |
+| `"raw"` | Unweighted population microdata (computes categorical margins and numeric means). |
+| `"weighted"` | Weighted population microdata with `pop_weights` naming the weight column. |
+| `"survey_design"` | A `survey.design` object (computes weighted margins, categorical interactions, and numeric means). |
+| `"survey"` / `"anesrake"` | A `margin` / `category` / `value` table or a named list of numeric vectors. |
 
-`regrake()` supports:
+A few input conventions to keep in mind:
+- Categories should be factors or character vectors (even if they look like numeric codes); numeric columns are treated as continuous, and `:` interactions are categorical only.
+- Variance (`level = "var"`) and quantile (`level = "q50"`, etc.) targets must be passed as explicit target rows rather than computed from microdata.
+- `regrake()` errors on `NA`s in variables used by the formula rather than silently dropping rows.
 
-- `pop_type = "proportions"`: autumn-style table with `variable`, `level`, `target`
-- `pop_type = "raw"`: one row per population unit
-- `pop_type = "weighted"`: population microdata plus a weight column
-- `pop_type = "anesrake"`: named list of numeric vectors
-- `pop_type = "survey"`: margin/category/value table
-- `pop_type = "survey_design"`: `survey.design` object
+## Checking a fit
 
-## Output
+`weights(fit)` returns calibrated weights summing to `nrow(data)`. After fitting, look at `fit$balance` and `fit$diagnostics`:
 
-A fitted object contains:
+- **Convergence:** `fit$diagnostics$converged` tells you whether ADMM met its stopping rule.
+- **Target balance:** In `fit$balance`, `achieved` vs. `target` shows what the weights hit. Hard targets also report `lower`, `upper`, and `violation` (distance outside the allowed interval); soft targets leave those `NA` and report `residual`.
+- **Weight quality:** Check `weight_range`, `bounds_violated`, and `kish_ess` (Kish effective sample size). By default `bounds_method = "soft"` clips inside the regularizer and can drift past requested limits when targets pull hard; pass `bounds_method = "hard"` if weight caps are strict, then recheck target balance.
 
-- `weights`: calibrated weights (sum to sample size)
-- `balance`: achieved vs target values by constraint
-- `diagnostics`: convergence and weight-quality diagnostics
-- `solution`: solver internals
+When hard constraints don't converge or miss their targets, the usual culprits are a label mismatch, an empty sample cell, or genuinely conflicting targets and bounds — widening intervals (`rr_range()`), softening secondary targets (`rr_l2()`), or relaxing bounds usually resolves it.
 
-## For more
+## Learn more
 
-- [Barratt et al. (2021)](https://web.stanford.edu/~boyd/papers/pdf/optimal_representative_sampling.pdf):
-  overview of the underlying ADMM optimization formulation.
-- [NYOSPM regrake materials](https://github.com/andytimm/nyospm_regrake_public):
-  broader motivation and practical context for survey weighting.
+- `vignette("introduction", package = "regrake")` — fuller walkthrough with mixed constraints, diagnostics, and `survey` integration.
+- [Barratt et al. (2021)](https://web.stanford.edu/~boyd/papers/pdf/optimal_representative_sampling.pdf) — the underlying ADMM formulation.
+- [NYOSPM regrake materials](https://github.com/andytimm/nyospm_regrake_public) — talk slides and practical survey weighting context.
 
 ## Status
 
-1.0.0 released. Available on [r-universe](https://andytimm.r-universe.dev/regrake).
+1.1.0 in development (1.0.0 released on [r-universe](https://andytimm.r-universe.dev/regrake)).
 
 ## License
 

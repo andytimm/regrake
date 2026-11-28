@@ -3,6 +3,7 @@
 S3method(print,raking_formula)
 S3method(print,regrake)
 S3method(summary,regrake)
+S3method(weights,regrake)
 export(regrake)
 export(rr_between)
 export(rr_exact)

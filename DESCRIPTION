@@ -1,7 +1,7 @@
 Package: regrake
 Type: Package
 Title: Regularized Survey Raking
-Version: 1.0.0
+Version: 1.1.0
 Authors@R: 
     person("Andy", "Timm", 
            email = "timmandrew1@gmail.com",
@@ -19,7 +19,6 @@ License: Apache License (== 2.0) | file LICENSE
 Language: en-US
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
-RoxygenNote: 7.3.3
 Imports:
     Matrix,
     methods,
@@ -40,3 +39,4 @@ Config/testthat/edition: 3
 VignetteBuilder: knitr
 URL: https://github.com/andytimm/regrake
 BugReports: https://github.com/andytimm/regrake/issues
+Config/roxygen2/version: 8.0.0

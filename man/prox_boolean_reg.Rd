@@ -21,3 +21,4 @@ Selects top-k weights and assigns them equal weight 1/k.
 All other weights are set to zero. This is used for representative
 sample selection where exactly k samples should be selected.
 }
+\keyword{internal}

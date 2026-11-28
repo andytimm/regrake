@@ -50,7 +50,9 @@ parse_raking_formula <- function(formula) {
     stop("'formula' must be a formula", call. = FALSE)
   }
 
-  # Extract RHS - all our formulas are one-sided
+  if (length(formula) != 2L) {
+    stop("Use a one-sided formula, e.g. ~ rr_exact(group).", call. = FALSE)
+  }
   rhs <- rlang::f_rhs(formula)
 
   # Check for empty or intercept-only formula
@@ -223,7 +225,9 @@ parse_formula_terms <- function(expr) {
     # Combine terms from both sides of +
     c(parse_formula_terms(args[[1]]), parse_formula_terms(args[[2]]))
   } else if (fun %in% c("rr_l2", "rr_kl", "rr_exact", "rr_mean", "rr_var")) {
-    # Handle constraint functions
+    if (length(args) != 1L) {
+      stop(fun, "() requires exactly one argument.", call. = FALSE)
+    }
     # rr_mean maps to exact constraint (for continuous variables)
     # rr_var keeps its own type for variance matching
     internal_type <- if (fun == "rr_mean") "exact" else sub("^rr_", "", fun)
@@ -236,7 +240,7 @@ parse_formula_terms <- function(expr) {
   } else if (fun == "rr_quantile") {
     # rr_quantile(x, p) matches the p-th quantile of x
     # args[[1]] is the variable, args[[2]] or args$p is the probability
-    if (length(args) < 2) {
+    if (length(args) != 2L) {
       stop(
         "rr_quantile requires two arguments: variable and probability p",
         call. = FALSE
@@ -528,6 +532,7 @@ create_term_id <- function(type, expr) {
 #' @param x A raking_formula object
 #' @param ... Additional arguments passed to other methods
 #' @return Invisibly returns the object
+#' @keywords internal
 #' @export
 print.raking_formula <- function(x, ...) {
   cat("Raking Formula Specification:\n")

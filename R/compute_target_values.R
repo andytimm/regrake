@@ -23,6 +23,9 @@
 #' @return Normalized targets summing to exactly 1
 #' @keywords internal
 normalize_target_sum <- function(targets, label) {
+  if (!is.numeric(targets) || any(!is.finite(targets) | targets < 0)) {
+    stop("Categorical targets for '", label, "' must be finite nonnegative numbers.", call. = FALSE)
+  }
   s <- sum(targets)
   diff <- abs(s - 1)
 
@@ -164,7 +167,8 @@ select_continuous_term_targets <- function(var_data, term) {
 #' @param formula_spec Parsed formula specification (required for survey_design format)
 #'
 #' @keywords internal
-process_pop_data <- function(population_data, pop_type, pop_weights = NULL, formula_spec = NULL) {
+process_pop_data <- function(population_data, pop_type, pop_weights = NULL,
+                             formula_spec = NULL, continuous = NULL) {
   # Check for either "target" (preferred) or "proportion" (legacy) column
   has_target_col <- "target" %in% names(population_data)
   has_proportion_col <- "proportion" %in% names(population_data)
@@ -240,6 +244,8 @@ process_pop_data <- function(population_data, pop_type, pop_weights = NULL, form
     result$level, result$variable,
     function(lvls) all(vapply(lvls, is_continuous_stat_level, logical(1)))
   )
+  known <- intersect(names(is_continuous), names(continuous))
+  is_continuous[known] <- continuous[known]
   categorical_vars <- names(is_continuous)[!is_continuous]
   for (var_name in categorical_vars) {
     var_rows <- result$variable == var_name
@@ -275,13 +281,15 @@ process_proportions_data <- function(data) {
   # Use target column if present, otherwise use proportion (legacy support)
   value_col <- if (has_target) "target" else "proportion"
 
+  values <- data[[value_col]]
+  if (is.factor(values)) values <- as.character(values)
   # Validate column types first
   if (
     !is.character(data$variable) &&
       !is.factor(data$variable) ||
       !is.character(data$level) && !is.factor(data$level) ||
-      !is.numeric(data[[value_col]]) &&
-        !all(suppressWarnings(!is.na(as.numeric(data[[value_col]]))))
+      !is.numeric(values) &&
+        (!is.character(values) || !all(suppressWarnings(!is.na(as.numeric(values)))))
   ) {
     stop("Invalid column types", call. = FALSE)
   }
@@ -291,7 +299,7 @@ process_proportions_data <- function(data) {
   data$level <- as.character(data$level)
 
   # Standardize to "target" column name
-  data$target <- as.numeric(data[[value_col]])
+  data$target <- as.numeric(values)
   if (has_proportion && !has_target) {
     data$proportion <- NULL # Remove legacy column after copying
   }
@@ -382,6 +390,11 @@ process_weighted_data <- function(data, weights) {
   result <- vector("list", length(vars))
   names(result) <- vars
   wts <- data[[weights]]
+  if (!is.numeric(wts) || any(!is.finite(wts) | wts < 0) ||
+      !is.finite(sum(wts)) || sum(wts) <= 0) {
+    stop("Population weights must be finite nonnegative numbers with a positive finite sum.",
+         call. = FALSE)
+  }
 
   for (var in vars) {
     # Skip weight column
@@ -644,10 +657,11 @@ compute_target_values <- function(
   population_data,
   formula_spec,
   pop_type = "proportions",
-  pop_weights = NULL
+  pop_weights = NULL,
+  continuous = NULL
 ) {
   # First convert population data to autumn format regardless of input type
-  population_data <- process_pop_data(population_data, pop_type, pop_weights, formula_spec)
+  population_data <- process_pop_data(population_data, pop_type, pop_weights, formula_spec, continuous)
 
   # Check for duplicate variable-level combinations within each variable
   dups <- tapply(population_data$level, population_data$variable, duplicated)
@@ -691,7 +705,11 @@ compute_target_values <- function(
           call. = FALSE
         )
       }
-      is_continuous_var <- all(vapply(var_data$level, is_continuous_stat_level, logical(1)))
+      is_continuous_var <- if (term$variables %in% names(continuous)) {
+        continuous[[term$variables]]
+      } else {
+        all(vapply(var_data$level, is_continuous_stat_level, logical(1)))
+      }
       if (is_continuous_var) {
         var_data <- select_continuous_term_targets(var_data, term)
       } else if (term$type %in% c("var", "quantile")) {

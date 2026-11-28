@@ -34,13 +34,17 @@ statistics, $\ell$ is a loss measuring how well we match population targets, and
 $r$ is a regularizer that keeps weights from becoming extreme.
 
 The key payoff: unlike traditional raking (which requires *exact* matching on
-every constraint), this framework enables a greater variety of constraint types. You can, for example,
-exactly match population marginals while *least-squares* matching joint distributions or leverage continuous targets. When combined with sensible regularization, this expanded toolbox for creating weights allows for solutions that can be both more expressive and statistically efficient.  
+every constraint), this framework lets you mix constraint types. You can match
+core population marginals exactly while *softly* pulling joint cells toward
+their targets, or add continuous targets like mean income. Combined with
+sensible regularization, this often gives you weights that are both more
+expressive and lower-variance.
 
 For more on the (very fun, elegant) optimization math here, see the
 [original paper](https://web.stanford.edu/~boyd/papers/pdf/optimal_representative_sampling.pdf)
 or my
-[NYOSP talk slides](https://github.com/andytimm/nyospm_regrake_public), which motivates why this is particularly helpful for survey weighting these days.
+[NYOSP talk slides](https://github.com/andytimm/nyospm_regrake_public), which
+motivates why this is particularly helpful for survey weighting these days.
 
 ## Setup
 
@@ -66,13 +70,13 @@ pop_targets <- data.frame(
 pop_targets
 ```
 
-This is the `"proportions"` format — a data frame with `variable`, `level`,
-and `target` columns (the format used by the `autumn` package). The package also
-accepts other common formats from packages like `anesrake` and `survey`; see the feature
-reference below.
+This is the `"proportions"` format: a data frame with `variable`, `level`, and
+`target` columns, where categorical levels hold proportions and `income` holds
+a mean in original dollars. Always pass `pop_type` explicitly to match whatever
+format you're using.
 
-Now a biased sample that over-represents older and white respondents, with
-income skewed above the population mean:
+Now let's build a biased sample that over-represents older and white
+respondents, with higher incomes than the population mean:
 
 ```{r}
 n <- 800
@@ -81,20 +85,27 @@ sample_data <- data.frame(
                      prob = c(0.20, 0.35, 0.45)),
   race = sample(c("asian", "black", "hispanic", "white"), n, replace = TRUE,
                 prob = c(0.06, 0.10, 0.14, 0.70)),
-  income = rnorm(n, mean = 72000, sd = 15000)
+  income = rnorm(n, mean = 78000, sd = 15000)
 )
 ```
 
+One quick data note before fitting: store categories as factors or character
+vectors (even if they're numeric codes like FIPS or education levels), because
+`regrake` treats numeric columns as continuous. It also errors on `NA`s in
+variables referenced by the formula rather than silently dropping rows, so
+handle missingness in your raking variables up front.
+
 ## Basic raking with exact constraints
 
-The simplest use of `regrake` is functionally equivalent to traditional raking: exact matching on categorical variables with an entropy regularizer.
+The simplest use of `regrake` is functionally equivalent to traditional raking:
+exact matching on categorical variables with an entropy regularizer.
 
 ```{r}
 result_exact <- regrake(
   data = sample_data,
   formula = ~ rr_exact(age_group + race),
   population_data = pop_targets,
-  regularizer = "entropy", # default behavior, but showing for clarity
+  regularizer = "entropy", # default behavior, shown here for clarity
   pop_type = "proportions"
 )
 result_exact
@@ -102,17 +113,22 @@ result_exact
 
 ## Adding complexity: mixed constraints
 
-Moving beyond an equivalent solution to regular raking, suppose we also want to:
+Moving beyond standard raking, suppose we also want to:
 
-- Match the mean income (a continuous target)
-- Softly match the age group-by-race interaction (L2 loss on joint cells)
+- Match mean income (a continuous target)
+- Pull the `age_group:race` joint cells toward their population targets without
+  forcing an exact match on small cells
 
-The interaction probably isn't too much to ask of regular raking in this case, but as weighting problems grow larger, raking with many interactions may struggle to converge, and likely will have high variance costs.
-This motivates the notion of mixing constraints: we'll use `rr_exact()` for the age/race marginals (combining them in one call with `+`) and `rr_l2()` for the joint distribution.
+We can keep the age and race margins exact, add `rr_mean(income)`, and use
+`rr_l2(age_group:race)` for the joint distribution. `rr_l2()` penalizes
+departures quadratically without insisting on zero error (`rr_kl()` is a
+similar soft option for distributions). If you'd rather set a hard tolerance
+band than a smooth penalty, `rr_range(age_group, 0.02)` keeps each age group
+within two percentage points of its target.
 
-For the interaction, we need joint distribution targets. These reflect modest
-departures from independence — younger respondents are somewhat more
-Asian/Hispanic and less White than the marginals alone would imply.
+First, we'll add the joint targets — here reflecting modest departures from
+independence (younger respondents are somewhat more Asian/Hispanic and less
+White than the marginals alone imply):
 
 ```{r}
 interaction_targets <- data.frame(
@@ -122,13 +138,16 @@ interaction_targets <- data.frame(
             "old:asian", "old:black", "old:hispanic", "old:white"),
   target = c(0.036, 0.048, 0.068, 0.198,
              0.036, 0.052, 0.071, 0.241,
-             0.019, 0.030, 0.041, 0.161)
+             0.019, 0.030, 0.041, 0.160)
 )
 
 pop_targets_full <- rbind(pop_targets, interaction_targets)
 ```
 
-Now we can mix exact and soft constraints:
+Now we can mix exact and soft constraints in one formula. `regrake` will warn
+that `age_group` and `race` appear in both main effects and an interaction;
+that's expected here because the margins are exact while the joint cells are
+soft.
 
 ```{r}
 result_mixed <- regrake(
@@ -141,101 +160,117 @@ result_mixed <- regrake(
 result_mixed
 ```
 
-This works smoothly because the L2 loss on the interaction doesn't demand
-*perfect* matching on every joint cell — it just pushes the weights in the
-right direction. The optimizer finds the best trade-off between matching all
-the constraints and keeping the weights well-behaved in a variance sense.
+## Checking the fit and bounding weights
 
-## Checking balance
-
-With mixed constraints, **convergence doesn't mean perfect matching**. This is
-an important difference from traditional raking — the mental shift is thinking
-about **how** the weights converged, not just whether they converged.
-
-The package provides a `balance` data frame in results to examine this:
+`weights(result_mixed)` gives you the calibrated weights in sample row order,
+scaled to sum to `n`. After a fit, it's worth looking at both `diagnostics`
+(did ADMM converge, how spread out are the weights, what happened to Kish
+effective sample size?) and `balance` (what did each target actually hit?):
 
 ```{r}
-bal <- result_mixed$balance
-bal
+head(weights(result_mixed))
+result_mixed$diagnostics[c("converged", "bounds_violated", "weight_range", "kish_ess")]
+result_mixed$balance[c("variable", "level", "type", "target", "achieved",
+                       "residual", "lower", "upper", "violation")]
 ```
 
-Exact constraints should have near-zero residuals. L2 and mean constraints will
-have small residuals reflecting the optimization trade-off.
+In `balance`, hard constraints (`exact`, `mean`, `range`) report `lower`,
+`upper`, and `violation` (distance outside the allowed interval — zero when
+satisfied). Soft constraints (`l2`, `kl`) leave those `NA`; look at `residual`
+(`achieved - target`) to see how closely they tracked.
 
-You can visualize this with a simple residual plot:
-
-```{r, fig.width=6, fig.height=4}
-# Color by constraint type
-cols <- ifelse(bal$type == "exact", "#2166AC", "#B2182B")
-pch <- ifelse(bal$type == "exact", 16, 17)
-
-plot(
-  bal$target, bal$residual,
-  col = cols, pch = pch,
-  xlab = "Target value",
-  ylab = "Residual (achieved - target)",
-  main = "Balance: exact constraints vs soft constraints"
-)
-abline(h = 0, lty = 2, col = "gray50")
-legend(
-  "topright",
-  legend = c("Exact (must match)", "L2 / mean (soft)"),
-  col = c("#2166AC", "#B2182B"),
-  pch = c(16, 17),
-  cex = 0.8
-)
-```
-
-Exact constraints (blue circles) cluster tightly at zero. Soft constraints
-(red triangles) have small residuals — the optimizer matched them as closely as
-it could while satisfying the exact constraints and keeping weights reasonable.
-
-The `diagnostics` field has additional information about weight quality:
+If the weight range is wider than you're comfortable with, you can cap weights
+with `bounds` — for instance, `bounds = c(0.3, 3)` asks for weights between
+0.3 and 3 times the average weight of 1. The default `bounds_method = "soft"`
+clips inside the regularizer, which is fast but can drift past the limits when
+targets pull hard (and approximates asymmetric bounds symmetrically). When you
+need strict caps, pass `bounds_method = "hard"`:
 
 ```{r}
-result_mixed$diagnostics[c("weight_range", "kish_deff", "kish_ess", "converged")]
+result_capped <- regrake(
+  data = sample_data,
+  formula = ~ rr_exact(age_group + race) +
+              rr_mean(income) + rr_l2(age_group:race),
+  population_data = pop_targets_full,
+  pop_type = "proportions",
+  bounds = c(0.4, 2.5),
+  bounds_method = "hard"
+)
+result_capped$diagnostics[c("converged", "bounds_violated", "weight_range", "kish_ess")]
 ```
+
+Tight hard bounds can make hard targets infeasible. When that happens (or when
+hard targets fail to converge), double-check level labels and cell coverage
+first; if the data are fine, the usual fix is to give the solver some room —
+widen intervals with `rr_range()`, make lower-priority targets soft with
+`rr_l2()`, or relax the weight caps — and recheck both `balance` and
+`kish_ess`.
 
 ## When is regrake worth the complexity?
 
-If your weighting problem only needs exact matching on a few categorical marginals to be representative, packages like `autumn`, `anesrake`, or `survey::rake` will likely be all you need. Breaking out `regrake` becomes increasingly sensible as you have more work to do with your weighting, especially if you're sensitive to the variance price you're paying.
+If your weighting problem only needs exact matching on a few categorical
+marginals to be representative, packages like `autumn`, `anesrake`, or
+`survey::rake` will likely be all you need. Breaking out `regrake` becomes
+increasingly sensible as you have more work to do with your weighting,
+especially if you're sensitive to the variance price you're paying.
 
-On the other end of weighting tool complexity, there are a broad family of approaches like (Bayesian) multilevel regression and postratification or more recent improvements, which bring even more modeling flexibility to bear on the weighting problem. These are powerful tools, but my sense is that often a bit of flexibility and regularization goes a long way — regularized raking can get you a lot of the flexibility here without all the complexity and computation fancier methods require.  
+On the other end of weighting tool complexity, there are a broad family of
+approaches like (Bayesian) multilevel regression and poststratification or more
+recent improvements, which bring even more modeling flexibility to bear on the
+weighting problem. These are powerful tools, but my sense is that often a bit
+of flexibility and regularization goes a long way — regularized raking can get
+you a lot of the flexibility here without all the complexity and computation
+fancier methods require.
 
-## Feature reference
+## Population target formats
 
-This vignette covered the core workflow. Here's a quick index of what else
-`regrake` supports:
+`regrake` accepts targets in six formats via `pop_type`:
 
-**Constraint types:**
+| `pop_type` | Input and target support |
+| --- | --- |
+| `"proportions"` | `variable` / `level` / `target` table, as above. Supply categorical margins or joint cells and continuous statistics explicitly. |
+| `"raw"` | One row per population unit. Computes categorical margins and numeric means. |
+| `"weighted"` | Population microdata. Set `pop_weights` to the weight column name to compute weighted categorical margins and numeric means. |
+| `"survey_design"` | A `survey.design` object. Computes weighted margins, categorical joint cells, and numeric means. |
+| `"survey"` / `"anesrake"` | Supply margins, joint cells, or statistics as a `margin` / `category` / `value` table or a list of named numeric vectors, respectively. |
 
-- `rr_exact()` — equality constraints (equivalent to traditional raking)
-- `rr_l2()` — least-squares soft matching
-- `rr_kl()` — KL divergence soft matching to a reference distribution
-- `rr_mean()`, `rr_var()`, `rr_quantile()` — continuous variable targets
-- `rr_range(age, 40, 50)` — constrain weighted mean to an interval
+A couple of format details that save debugging time:
 
-**Weight control:**
+- **Interactions** (`:`) are categorical only. If your `pop_type` doesn't
+  compute joint cells automatically, supply them explicitly using `:` in both the
+  variable name and level labels (as with `age_group:race` above).
+- **Variance and quantiles** always take explicit target rows rather than
+  population microdata. In a `"proportions"` table, `rr_var(income)` looks for
+  `level = "var"` (centered at the `rr_mean(income)` target if present, or the
+  unweighted sample mean otherwise), and `rr_quantile(income, 0.5)` looks for
+  `level = "q50"` holding the population median cutoff (its balance row reports
+  the weighted share at or below that cutoff, not dollars).
 
-- `bounds = c(0.3, 3)` — limit weights to 0.3x–3x the average
-- `bounds_method = "hard"` — strict enforcement (default is `"soft"`)
-- `regularizer` — `"entropy"` (default), `"sum_squares"`, or `"kl"`
+## Using the weights in `survey`
 
-**Population data:**
+Note that `data` is always the sample you're reweighting; if you pass a
+`survey.design` as `population_data`, it's only used as a reference to compute
+targets. If your sample already has base weights that you want to stay close
+to, use `regularizer = "kl"` with `prior = base_weights / sum(base_weights)`.
 
-- `"raw"` — unit-level population data (one row per person); regrake computes
-  proportions and means internally
-- `"weighted"` — unit-level data with a weight column (e.g., from ACS microdata)
+For a simple sample with no clustering or stratification, plug `weights()`
+straight into `survey::svydesign()`:
 
-**Interoperability with other R packages:**
+```{r}
+if (requireNamespace("survey", quietly = TRUE)) {
+  analysis_data <- transform(sample_data, calibrated_weight = weights(result_mixed))
+  analysis_design <- survey::svydesign(ids = ~1, weights = ~calibrated_weight,
+                                      data = analysis_data)
+  survey::svymean(~income, analysis_design)
+}
+```
 
-- `"proportions"` — the `autumn` format used in this vignette
-- `"anesrake"` — named list of target vectors (as used by `anesrake::anesrake`)
-- `"survey"` / `"survey_design"` — margin tables or design objects from the
-  `survey` package
+A few practical points when moving to downstream analysis: `weights()` returns
+final weights summing to `nrow(data)` (not multipliers for base weights), so
+rescale them to a known population total if you're estimating totals. For
+complex designs, keep your actual strata and cluster IDs in `svydesign()`. Also
+keep in mind that `regrake` produces calibrated point weights only — it doesn't
+compute replicate weights or calibration-adjusted standard errors.
 
-**Solver tuning:**
-
-- `control = list(margin_tol = 0.001)` — adjust convergence tolerance
-
-See `?regrake` for full documentation.
+See `?regrake` for the full argument reference, including regularizers and
+solver controls.

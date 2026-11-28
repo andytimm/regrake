@@ -173,6 +173,11 @@ construct_admm_inputs <- function(
   all_vars <- unique(unlist(lapply(formula_spec$terms, function(t) {
     t$variables
   })))
+  missing_vars <- setdiff(all_vars, names(data))
+  if (length(missing_vars)) {
+    stop("Sample data is missing raking variable(s): ", paste(missing_vars, collapse = ", "),
+         call. = FALSE)
+  }
   clean_formula <- as.formula(paste("~", paste(all_vars, collapse = " + ")))
 
   # Check for NAs in raking variables - always error, no silent dropping
@@ -221,6 +226,9 @@ construct_admm_inputs <- function(
       stop("Missing target values for term: ", term_name)
     }
     targets <- target_values$targets[[target_key]]
+    if (any(!is.finite(targets))) {
+      stop("Targets for '", term_name, "' must be finite.", call. = FALSE)
+    }
 
     # Initialize range bounds (only used for range constraints)
     range_lower <- NULL
@@ -252,6 +260,9 @@ construct_admm_inputs <- function(
       if (is_continuous) {
         # Continuous variable: design matrix row contains values
         raw_values <- mf[[term$variables]]
+        if (any(!is.finite(raw_values))) {
+          stop("Sample values for '", term_name, "' must be finite.", call. = FALSE)
+        }
         original_target <- targets
         target_label <- names(targets)[1]
         if (is.null(target_label) || !nzchar(target_label)) {
@@ -483,6 +494,18 @@ construct_admm_inputs <- function(
           range_lower <- rep(term$params$lower, n_levels) - targets
           range_upper <- rep(term$params$upper, n_levels) - targets
         }
+      }
+    }
+
+    if (!is_continuous && term$type %in% c("exact", "range")) {
+      empty <- Matrix::rowSums(design_blocks[[term_idx]]) == 0
+      lower <- if (term$type == "range") targets + range_lower else targets
+      upper <- if (term$type == "range") targets + range_upper else targets
+      impossible <- empty & (lower > 0 | upper < 0)
+      if (any(impossible)) {
+        stop("Infeasible hard constraint for '", term_name,
+             "': no sample rows for level(s) ", paste(names(targets)[impossible], collapse = ", "),
+             ".", call. = FALSE)
       }
     }
 

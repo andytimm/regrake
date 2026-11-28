@@ -8,7 +8,8 @@ compute_target_values(
   population_data,
   formula_spec,
   pop_type = "proportions",
-  pop_weights = NULL
+  pop_weights = NULL,
+  continuous = NULL
 )
 }
 \arguments{

@@ -372,7 +372,8 @@ test_that("balance data frame has correct structure and values", {
   expect_s3_class(result$balance, "data.frame")
   expect_named(
     result$balance,
-    c("constraint", "type", "variable", "level", "achieved", "target", "residual")
+    c("constraint", "type", "variable", "level", "achieved", "target",
+      "residual", "lower", "upper", "violation")
   )
 
   # Check correct number of rows (2 sex levels + 2 age levels = 4)
